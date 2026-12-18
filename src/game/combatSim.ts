@@ -640,30 +640,36 @@ function performAttack(
       id: state.nextEntityId++,
       ownerRole: fighter.role,
       kind: fighter.effectiveUnitId === 'goblin' ? 'club' : 'sword',
-      x: fighter.x + dirX * 0.85,
-      z: fighter.z + dirZ * 0.85,
+      x: fighter.x,
+      z: fighter.z,
       angle,
       elapsed: 0,
       duration: 0.22,
       color: fighter.projectileColor,
     });
 
-    // Check melee arc hit on opponent
+    // Symmetric 180-degree front semicircle hit check centered on facing direction (dirX, dirZ)
     const dx = opponent.x - fighter.x;
     const dz = opponent.z - fighter.z;
     const dist = Math.hypot(dx, dz);
     if (dist <= 2.15) {
       const dot = dist > 0.001 ? (dx * dirX + dz * dirZ) / dist : 1;
-      if (dot > 0.25 || dist < 1.35) {
+      if (dot >= 0 || dist < 1.15) {
         applyDamage(state, opponent, fighter.damage, fighter.projectileColor);
       }
     }
 
-    // Melee can also damage nearby destructible crystals
+    // Melee also damages destructible crystals within the front semicircle
     for (const c of state.crystals) {
       if (c.destroyed) continue;
-      if (Math.hypot(c.x - (fighter.x + dirX * 0.9), c.z - (fighter.z + dirZ * 0.9)) <= c.radius + 1.1) {
-        damageCrystal(state, c, fighter.damage);
+      const cdx = c.x - fighter.x;
+      const cdz = c.z - fighter.z;
+      const cdist = Math.hypot(cdx, cdz);
+      if (cdist <= c.radius + 1.85) {
+        const cdot = cdist > 0.001 ? (cdx * dirX + cdz * dirZ) / cdist : 1;
+        if (cdot >= 0 || cdist < c.radius + 0.9) {
+          damageCrystal(state, c, fighter.damage);
+        }
       }
     }
     return;

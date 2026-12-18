@@ -66,7 +66,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
     const aoeOuterRing = new THREE.RingGeometry(0.74, 1.0, 32);
     const aoeInnerRing = new THREE.RingGeometry(0.42, 0.56, 28);
     const aoeDome = new THREE.SphereGeometry(0.92, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
-    const slashArc = new THREE.RingGeometry(0.5, 1.24, 16, 1, -1.0, 2.0);
+    const slashArc = new THREE.RingGeometry(0.82, 1.82, 22, 1, -Math.PI * 0.48, Math.PI * 0.96);
     const sparkGeo = new THREE.OctahedronGeometry(0.6, 0);
     const sparkMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
@@ -164,7 +164,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       }
     }
 
-    // 3. Distinct Sword / Club Melee Slashes
+    // 3. Distinct Sword / Club Melee Slashes (centered on fighter, symmetric front semicircle!)
     for (let i = 0; i < MAX_SLASHES; i++) {
       const mesh = slashRefs.current[i];
       if (!mesh) continue;
@@ -176,12 +176,13 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       mesh.visible = true;
       const progress = sl.elapsed / sl.duration;
       mesh.position.set(sl.x, 0.72, sl.z);
+      // Local RingGeometry arc is centered on +X; after Rx(-PI/2), Rz(-sl.angle) aligns +X -> (cos(angle), 0, sin(angle))
       mesh.rotation.set(
         -Math.PI / 2,
         0,
-        -sl.angle - Math.PI / 2 + progress * (sl.kind === 'sword' ? 1.35 : 0.9)
+        -sl.angle + (progress - 0.5) * (sl.kind === 'sword' ? 0.36 : 0.28)
       );
-      const scale = (sl.kind === 'club' ? 1.05 : 0.9) + progress * 0.75;
+      const scale = (sl.kind === 'club' ? 0.92 : 0.85) + progress * 0.28;
       mesh.scale.set(scale, scale, 1);
       const mat = slashMats.current[i];
       if (mat) {

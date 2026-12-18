@@ -959,20 +959,27 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.fill();
         }
 
-        // 7. Melee Slash Arcs
+        // 7. Melee Slash Arcs (centered on fighter, exact 180-degree front semicircle!)
         for (const sl of sim.meleeSlashes) {
           const sx = toX(sl.x);
           const sy = toY(sl.z);
           const progress = sl.elapsed / Math.max(0.05, sl.duration);
           const alpha = Math.max(0, 1 - progress);
-          const sr = (sl.kind === 'club' ? 1.55 : 1.45) * scale;
+          const sr = (1.2 + progress * 0.85) * scale;
+          const sweepOffset = (progress - 0.5) * (sl.kind === 'sword' ? 0.32 : 0.24);
           ctx.save();
           ctx.translate(sx, sy);
-          ctx.strokeStyle = sl.color;
-          ctx.globalAlpha = alpha * 0.9;
-          ctx.lineWidth = Math.max(4, scale * (sl.kind === 'club' ? 0.34 : 0.22));
+          ctx.strokeStyle = sl.kind === 'sword' ? '#bae6fd' : '#f87171';
+          ctx.globalAlpha = alpha * 0.92;
+          ctx.lineWidth = Math.max(4, scale * (sl.kind === 'club' ? 0.36 : 0.24));
           ctx.beginPath();
-          ctx.arc(0, 0, sr, sl.angle - 0.9, sl.angle + 0.9);
+          ctx.arc(
+            0,
+            0,
+            sr,
+            sl.angle - Math.PI * 0.48 + sweepOffset,
+            sl.angle + Math.PI * 0.48 + sweepOffset
+          );
           ctx.stroke();
           ctx.restore();
         }

@@ -1282,4 +1282,75 @@ describe('Upgraded Board AI & Phoenix-Mirror Combat AI', () => {
       expect(sim.outcome).not.toBeNull();
     }
   });
+
+  it('centers Knight & Goblin melee slashes on the fighter and hits symmetrically across the 180-degree front semicircle', () => {
+    const testMeleeAngle = (offsetAngleRad: number) => {
+      const sim = createCombatState(
+        {
+          tile: { col: 4, row: 4 },
+          tileLabel: 'E5',
+          tileLuminance: 2,
+          attacker: {
+            pieceId: 'light_knight',
+            unitId: 'knight',
+            side: 'light',
+            originalFaction: 'light',
+            startHp: 12,
+            maxHp: 12,
+            colorBonus: 3,
+            isElemental: false,
+          },
+          defender: {
+            pieceId: 'dark_goblin',
+            unitId: 'goblin',
+            side: 'dark',
+            originalFaction: 'dark',
+            startHp: 12,
+            maxHp: 12,
+            colorBonus: 3,
+            isElemental: false,
+          },
+        },
+        'classic',
+        99
+      );
+      sim.barriers = [];
+      sim.attacker.cooldown = 0;
+      sim.defender.cooldown = 5;
+      sim.attacker.x = 0;
+      sim.attacker.z = 0;
+      // Attacker faces straight North (dirX=0, dirZ=-1 -> angle = -PI/2)
+      const facingAngle = -Math.PI / 2;
+      const targetAngle = facingAngle + offsetAngleRad;
+      sim.defender.x = Math.cos(targetAngle) * 1.9;
+      sim.defender.z = Math.sin(targetAngle) * 1.9;
+
+      stepCombatSimulation(
+        sim,
+        { moveX: 0, moveZ: 0, aimX: 0, aimZ: -1, fire: true },
+        { moveX: 0, moveZ: 0, fire: false },
+        0.02
+      );
+      return {
+        hit: sim.defender.hp < 12,
+        slash: sim.meleeSlashes[0],
+      };
+    };
+
+    // Dead-ahead (0°), 80° left (-80°), and 80° right (+80°) must ALL hit symmetrically
+    const ahead = testMeleeAngle(0);
+    const left80 = testMeleeAngle((-80 * Math.PI) / 180);
+    const right80 = testMeleeAngle((80 * Math.PI) / 180);
+    const behind115 = testMeleeAngle((115 * Math.PI) / 180);
+
+    expect(ahead.hit).toBe(true);
+    expect(left80.hit).toBe(true);
+    expect(right80.hit).toBe(true);
+    expect(behind115.hit).toBe(false);
+
+    // Visual slash must be centered directly on the fighter (0, 0) aligned with facing angle (-PI/2)
+    expect(ahead.slash.x).toBeCloseTo(0, 5);
+    expect(ahead.slash.z).toBeCloseTo(0, 5);
+    expect(ahead.slash.angle).toBeCloseTo(-Math.PI / 2, 5);
+  });
 });
