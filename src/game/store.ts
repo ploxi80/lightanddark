@@ -202,6 +202,7 @@ export interface ArchonStore {
   cameraPreset: CameraPreset;
   cameraPresetTrigger: number;
   rulesOpen: boolean;
+  gameOptionsOpen: boolean;
   settingsOpen: boolean;
   privacyOpen: boolean;
   spellPanelOpen: boolean;
@@ -262,6 +263,7 @@ export interface ArchonStore {
   resetAudioSettings: () => void;
   setCameraPreset: (preset: CameraPreset) => void;
   setRulesOpen: (open: boolean) => void;
+  setGameOptionsOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setPrivacyOpen: (open: boolean) => void;
   setSpellPanelOpen: (open: boolean) => void;
@@ -482,6 +484,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     cameraPreset: 'light',
     cameraPresetTrigger: 0,
     rulesOpen: false,
+    gameOptionsOpen: false,
     settingsOpen: false,
     privacyOpen: false,
     spellPanelOpen: false,
@@ -535,6 +538,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         cameraPreset,
         cameraPresetTrigger: state.cameraPresetTrigger + 1,
         rulesOpen: false,
+        gameOptionsOpen: false,
         settingsOpen: false,
         privacyOpen: false,
         spellPanelOpen: false,
@@ -585,6 +589,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           canResumeGame: false,
           resumePhase: null,
           rulesOpen: false,
+          gameOptionsOpen: false,
           settingsOpen: false,
           privacyOpen: false,
           spellPanelOpen: false,
@@ -649,6 +654,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     setCameraPreset: (cameraPreset) =>
       set((s) => ({ cameraPreset, cameraPresetTrigger: s.cameraPresetTrigger + 1 })),
     setRulesOpen: (rulesOpen) => set({ rulesOpen }),
+    setGameOptionsOpen: (gameOptionsOpen) => set({ gameOptionsOpen }),
     setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
     setPrivacyOpen: (privacyOpen) => set({ privacyOpen }),
     setSpellPanelOpen: (spellPanelOpen) => set({ spellPanelOpen }),

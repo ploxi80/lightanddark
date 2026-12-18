@@ -1,6 +1,6 @@
 import React from 'react';
 import { useArchonStore } from '../../game/store';
-import { ArenaMode, Difficulty, GameMode } from '../../game/types';
+import { GameMode } from '../../game/types';
 import { GearIcon } from './GamepadSettingsModal';
 import { FullscreenButton } from './FullscreenButton';
 import { InstallAppButton } from './InstallAppButton';
@@ -15,7 +15,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const arenaMode = useArchonStore((s) => s.arenaMode);
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const difficulty = useArchonStore((s) => s.difficulty);
-  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const renderMode = useArchonStore((s) => s.renderMode);
   const canResumeGame = useArchonStore((s) => s.canResumeGame);
   const resumePhase = useArchonStore((s) => s.resumePhase);
@@ -24,14 +23,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const combatSetup = useArchonStore((s) => s.combatSetup);
 
   const setGameMode = useArchonStore((s) => s.setGameMode);
-  const setArenaMode = useArchonStore((s) => s.setArenaMode);
-  const setSuddenDeathEnabled = useArchonStore((s) => s.setSuddenDeathEnabled);
-  const setDifficulty = useArchonStore((s) => s.setDifficulty);
-  const setGraphicsQuality = useArchonStore((s) => s.setGraphicsQuality);
-  const setRenderMode = useArchonStore((s) => s.setRenderMode);
   const startNewGame = useArchonStore((s) => s.startNewGame);
   const resumeGame = useArchonStore((s) => s.resumeGame);
   const setRulesOpen = useArchonStore((s) => s.setRulesOpen);
+  const setGameOptionsOpen = useArchonStore((s) => s.setGameOptionsOpen);
   const setSettingsOpen = useArchonStore((s) => s.setSettingsOpen);
   const setPrivacyOpen = useArchonStore((s) => s.setPrivacyOpen);
 
@@ -44,36 +39,23 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
     { id: 'ai_vs_ai', title: 'KI vs KI Demo', sub: 'Zuschauer-Modus' },
   ];
 
-  const difficulties: Array<{ id: Difficulty; label: string }> = [
-    { id: 'easy', label: 'Novize' },
-    { id: 'medium', label: 'Taktiker' },
-    { id: 'hard', label: 'Erzmagier' },
-  ];
-
-  const arenas: Array<{ id: ArenaMode; label: string; desc: string }> = [
-    {
-      id: 'enhanced',
-      label: 'Enhanced 3D Arena',
-      desc: 'Phasing-Barrieren + Lava, Stacheln, Wasser & Kristalle',
-    },
-    {
-      id: 'classic',
-      label: 'Classic Arena',
-      desc: 'Originalgetreue Arena nur mit Phasing-Barrieren',
-    },
-  ];
+  const diffLabel =
+    difficulty === 'easy' ? 'Novize' : difficulty === 'medium' ? 'Taktiker' : 'Erzmagier';
+  const viewLabel = renderMode === '3d' ? '3D-Diorama' : '2D-Fantasy';
+  const arenaLabel = arenaMode === 'enhanced' ? 'Enhanced Arena' : 'Classic Arena';
+  const suddenDeathLabel = suddenDeathEnabled ? 'Sudden Death: Ein' : 'Sudden Death: Aus';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto">
       <div className="relative panel-glass w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl border-amber-400/35">
-        {/* Top-Right Quick Controls: Install PWA + Fullscreen + Settings Gear */}
+        {/* Top-Right Quick Controls: Install PWA + Fullscreen + Audio/Gamepad Settings Gear */}
         <div className="absolute top-5 right-5 flex items-center gap-2">
           <InstallAppButton />
           <FullscreenButton variant="menu" />
           <button
             onClick={() => setSettingsOpen(true)}
             title="Einstellungen (Audio & Gamepad)"
-            aria-label="Einstellungen öffnen"
+            aria-label="Audio- und Gamepad-Einstellungen öffnen"
             className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white/8 hover:bg-amber-400/20 border border-amber-400/30 text-amber-200 hover:text-amber-100 transition group"
           >
             <GearIcon className="w-5 h-5 transition-transform duration-300 group-hover:rotate-45" />
@@ -94,7 +76,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
         </div>
 
         {/* Game Mode Grid */}
-        <div className="mb-5">
+        <div className="mb-4">
           <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
             Spielmodus
           </label>
@@ -103,7 +85,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
               <button
                 key={m.id}
                 onClick={() => setGameMode(m.id)}
-                className={`text-left p-3 rounded-xl border transition ${
+                className={`text-left p-3.5 rounded-xl border transition ${
                   gameMode === m.id
                     ? 'bg-amber-400/18 border-amber-300 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.18)]'
                     : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
@@ -116,161 +98,28 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
           </div>
         </div>
 
-        {/* View Mode (3D / 2D) & Difficulty Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
-          <div>
-            <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
-              Darstellung (Brett &amp; Arena)
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                onClick={() => setRenderMode('3d')}
-                className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                  renderMode === '3d'
-                    ? 'bg-amber-400/25 border-amber-300 text-amber-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                3D-Diorama
-              </button>
-              <button
-                onClick={() => setRenderMode('2d')}
-                className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                  renderMode === '2d'
-                    ? 'bg-sky-500/25 border-sky-300 text-sky-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                2D-Fantasy
-              </button>
+        {/* Dedicated Game Options Button (opens GameOptionsModal) */}
+        <button
+          onClick={() => setGameOptionsOpen(true)}
+          className="w-full mb-6 px-4 py-3 rounded-2xl bg-white/6 hover:bg-amber-400/12 border border-white/15 hover:border-amber-300/45 transition flex items-center justify-between gap-3 text-left group"
+        >
+          <div className="min-w-0">
+            <div className="font-display font-bold text-sm text-amber-100 flex items-center gap-2">
+              <span>🎛 Spieleinstellungen</span>
+              {connectedGamepads.length > 0 && (
+                <span className="font-sans text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/35 text-emerald-200">
+                  🎮 {connectedGamepads.length} Gamepad{connectedGamepads.length > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+              {viewLabel} · {diffLabel} · {arenaLabel} · {suddenDeathLabel}
             </div>
           </div>
-
-          <div>
-            <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
-              KI-Schwierigkeit
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {difficulties.map((d) => (
-                <button
-                  key={d.id}
-                  onClick={() => setDifficulty(d.id)}
-                  className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                    difficulty === d.id
-                      ? 'bg-purple-500/30 border-purple-300 text-purple-100'
-                      : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* 3D Graphics Quality (only relevant in 3D mode) */}
-        {renderMode === '3d' && (
-          <div className="mb-5">
-            <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
-              3D-Grafik-Preset
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setGraphicsQuality('high')}
-                className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                  graphicsQuality === 'high'
-                    ? 'bg-emerald-500/25 border-emerald-300 text-emerald-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                Hoch (Schatten &amp; Partikel)
-              </button>
-              <button
-                onClick={() => setGraphicsQuality('performance')}
-                className={`py-2 rounded-lg text-xs font-semibold border transition ${
-                  graphicsQuality === 'performance'
-                    ? 'bg-emerald-500/25 border-emerald-300 text-emerald-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                Performance (1x DPR)
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Arena Mode Selection */}
-        <div className="mb-5">
-          <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
-            Kampfarena-Typ
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {arenas.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => setArenaMode(a.id)}
-                className={`text-left p-3 rounded-xl border transition ${
-                  arenaMode === a.id
-                    ? 'bg-rose-500/20 border-rose-300 text-rose-100'
-                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                <div className="font-semibold text-xs">{a.label}</div>
-                <div className="text-[11px] text-slate-400 mt-0.5">{a.desc}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Arena Sudden Death Toggle */}
-        <div className="mb-5">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <label className="block text-[11px] uppercase tracking-wider text-amber-300/80">
-              🔥 Arena Sudden Death
-            </label>
-            <span className="text-[11px] text-slate-400">
-              Ab 30 s wächst Lava nach innen (−1 HP/s)
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              onClick={() => setSuddenDeathEnabled(true)}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition ${
-                suddenDeathEnabled
-                  ? 'bg-orange-500/25 border-orange-400 text-orange-100 shadow-[0_0_14px_rgba(249,115,22,0.2)]'
-                  : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              🔥 Ein (Standard)
-            </button>
-            <button
-              onClick={() => setSuddenDeathEnabled(false)}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition ${
-                !suddenDeathEnabled
-                  ? 'bg-slate-500/30 border-slate-300 text-slate-100'
-                  : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              Aus (Kein Zeitlimit)
-            </button>
-          </div>
-        </div>
-
-        {/* Gamepad Detection Banner */}
-        <div className="mb-6 rounded-xl bg-sky-950/35 border border-sky-400/25 px-3.5 py-2 flex items-center justify-between text-xs">
-          <span className="text-sky-200">
-            🎮 Gamepad-Support (Spieler 1 & Spieler 2) aktiv
+          <span className="shrink-0 text-xs font-semibold text-amber-300/90 group-hover:text-amber-200 transition">
+            Anpassen ›
           </span>
-          {connectedGamepads.length > 0 ? (
-            <span className="font-semibold text-emerald-300">
-              Erkannt: {connectedGamepads.map((i) => `Gamepad ${i + 1}`).join(' & ')}
-            </span>
-          ) : (
-            <span className="text-slate-400">
-              Controller verbinden & Taste drücken
-            </span>
-          )}
-        </div>
+        </button>
 
         {/* Resume Active Match Banner Button */}
         {canResumeGame && (
@@ -308,7 +157,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
         </div>
 
         {/* Private Project Privacy Footer (no Impressum) */}
-        <div className="mt-4 pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+        <div className="mt-5 pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
           <span>Privates Projekt — Light and Dark</span>
           <button
             onClick={() => setPrivacyOpen(true)}

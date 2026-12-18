@@ -165,7 +165,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
         st.phase,
         st.gameMode,
         st.currentTurn,
-        st.rulesOpen || st.settingsOpen || st.privacyOpen
+        st.rulesOpen || st.gameOptionsOpen || st.settingsOpen || st.privacyOpen
       );
       const frame = controllerRef.current.poll(slot, st.gamepadDeadzone);
 
@@ -277,7 +277,8 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
       }
 
       // 3. Right Stick & L1/L2 -> Board 3D Camera Orbit & Zoom OR Modal/Container Scroll
-      const modalOpen = st.rulesOpen || st.spellPanelOpen || st.settingsOpen || st.privacyOpen;
+      const modalOpen =
+        st.rulesOpen || st.gameOptionsOpen || st.spellPanelOpen || st.settingsOpen || st.privacyOpen;
       const canControlBoardCamera =
         (st.phase === 'board' || st.phase === 'spell_target') && !modalOpen;
 
@@ -326,6 +327,8 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
           st.setPrivacyOpen(false);
         } else if (st.settingsOpen) {
           st.setSettingsOpen(false);
+        } else if (st.gameOptionsOpen) {
+          st.setGameOptionsOpen(false);
         } else if (st.rulesOpen) {
           st.setRulesOpen(false);
         } else if (st.phase === 'spell_target') {

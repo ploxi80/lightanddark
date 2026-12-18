@@ -22,6 +22,7 @@ import { SpellPanel } from './components/ui/SpellPanel';
 import { CombatHUD } from './components/ui/CombatHUD';
 import { VictoryOverlay } from './components/ui/VictoryOverlay';
 import { RulesModal } from './components/ui/RulesModal';
+import { GameOptionsModal } from './components/ui/GameOptionsModal';
 import { GamepadSettingsModal } from './components/ui/GamepadSettingsModal';
 import { PrivacyModal } from './components/ui/PrivacyModal';
 import { SplashScreen } from './components/ui/SplashScreen';
@@ -156,6 +157,8 @@ export default function App() {
         st.setPrivacyOpen(false);
       } else if (st.settingsOpen) {
         st.setSettingsOpen(false);
+      } else if (st.gameOptionsOpen) {
+        st.setGameOptionsOpen(false);
       } else if (st.rulesOpen) {
         st.setRulesOpen(false);
       } else if (st.phase === 'combat') {
@@ -326,6 +329,7 @@ export default function App() {
       />
       <VictoryOverlay />
       <RulesModal />
+      <GameOptionsModal connectedGamepads={connectedGamepads} />
       <GamepadSettingsModal />
       <PrivacyModal />
       <PerfOverlay domRef={perfDomRef} />
