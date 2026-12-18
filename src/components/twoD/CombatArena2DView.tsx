@@ -442,13 +442,16 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 }) => {
   const combatSetup = useArchonStore((s) => s.combatSetup)!;
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const gameMode = useArchonStore((s) => s.gameMode);
   const difficulty = useArchonStore((s) => s.difficulty);
   const resolveCombat = useArchonStore((s) => s.resolveCombat);
   const isFactionAi = useArchonStore((s) => s.isFactionAi);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const combatRef = useRef<CombatState>(createCombatState(combatSetup, arenaMode));
+  const combatRef = useRef<CombatState>(
+    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled)
+  );
   const pausedRef = useRef(pausedExternal);
   pausedRef.current = pausedExternal;
 
@@ -599,16 +602,15 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ? aiFn(sim, 'defender', difficulty)
             : readHumanInput(sim.defender.originalFaction, sim.defender.x, sim.defender.z, canvas);
 
-          stepCombatSimulation(sim, attInput, defInput, dt);
+          const events = stepCombatSimulation(sim, attInput, defInput, dt);
 
           if (sim.shakeIntensity > 0) {
             shake = Math.max(shake, sim.shakeIntensity);
             sim.shakeIntensity = 0;
           }
 
-          if (sim.events.length > 0) {
-            onCombatEvents?.([...sim.events]);
-            sim.events.length = 0;
+          if (events.length > 0) {
+            onCombatEvents?.(events);
           }
         }
       }
@@ -637,6 +639,9 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           outcome: sim.outcome,
           countdownRemaining: countdown,
           showFightBanner: fightBannerTimer > 0,
+          suddenDeathEnabled: sim.suddenDeathEnabled,
+          suddenDeathActive: sim.suddenDeathEnabled && sim.suddenDeathProgress > 0,
+          suddenDeathProgress: sim.suddenDeathProgress,
         });
       }
 
@@ -715,6 +720,77 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.arc(px, py, gr, 0, Math.PI * 2);
           ctx.fill();
         });
+
+        // 2.5. Arena Sudden Death Encroaching Lava Floor (starts at 30s, covers 100% by 60s)
+        if (sim.suddenDeathEnabled && sim.suddenDeathProgress > 0) {
+          const floorLeft = toX(-ARENA_HALF_SIZE);
+          const floorTop = toY(-ARENA_HALF_SIZE);
+          const floorPx = WORLD_SPAN * scale;
+          const safeHalf = sim.suddenDeathSafeHalfSize;
+          const safeLeft = toX(-safeHalf);
+          const safeTop = toY(-safeHalf);
+          const safeSpan = Math.max(0, safeHalf * 2 * scale);
+
+          ctx.save();
+          // Clip strictly to the lava ring (outer arena floor minus shrinking inner safe square)
+          ctx.beginPath();
+          ctx.rect(floorLeft, floorTop, floorPx, floorPx);
+          if (safeHalf > 0.05) {
+            ctx.rect(safeLeft, safeTop, safeSpan, safeSpan);
+            ctx.clip('evenodd');
+          } else {
+            ctx.clip();
+          }
+
+          // Molten crimson-red volcanic base with breathing pulse
+          const pulse = 0.8 + Math.sin(tSec * 4.2) * 0.08;
+          const lavaBase = ctx.createRadialGradient(
+            cx,
+            cy,
+            Math.max(4, safeHalf * scale * 0.7),
+            cx,
+            cy,
+            floorPx * 0.74
+          );
+          lavaBase.addColorStop(0, `rgba(239, 68, 68, ${pulse})`);
+          lavaBase.addColorStop(0.35, `rgba(185, 28, 28, ${pulse + 0.06})`);
+          lavaBase.addColorStop(1, 'rgba(127, 29, 29, 0.94)');
+          ctx.fillStyle = lavaBase;
+          ctx.fillRect(floorLeft, floorTop, floorPx, floorPx);
+
+          // Animated glowing orange-yellow magma bubbles & veins across the lava floor
+          const bubbleCount = 26;
+          for (let i = 0; i < bubbleCount; i++) {
+            const angle = i * 2.39996 + tSec * 0.12 * (i % 2 === 0 ? 1 : -1);
+            const normR = 0.12 + ((i * 0.193 + tSec * 0.03) % 0.88);
+            const bx = cx + Math.cos(angle) * (ARENA_HALF_SIZE * 1.15 * normR) * scale;
+            const by = cy + Math.sin(angle) * (ARENA_HALF_SIZE * 1.15 * normR) * scale;
+            const br = (0.75 + 0.55 * Math.sin(tSec * 2.8 + i * 1.7)) * scale;
+            const bg = ctx.createRadialGradient(bx, by, br * 0.08, bx, by, br);
+            bg.addColorStop(0, i % 3 === 0 ? 'rgba(254, 240, 138, 0.78)' : 'rgba(249, 115, 22, 0.65)');
+            bg.addColorStop(0.6, 'rgba(220, 38, 38, 0.25)');
+            bg.addColorStop(1, 'rgba(185, 28, 28, 0)');
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.restore();
+
+          // Glowing fiery leading edge around the shrinking safe interior square
+          if (safeHalf > 0.05) {
+            ctx.save();
+            ctx.strokeStyle = `rgba(249, 115, 22, ${0.72 + Math.sin(tSec * 8) * 0.2})`;
+            ctx.lineWidth = Math.max(4, scale * 0.28);
+            ctx.strokeRect(safeLeft, safeTop, safeSpan, safeSpan);
+
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = Math.max(1.8, scale * 0.09);
+            ctx.strokeRect(safeLeft, safeTop, safeSpan, safeSpan);
+            ctx.restore();
+          }
+        }
 
         // 3. Floor Traps (Water, Spikes, Lava)
         for (const trap of sim.traps) {

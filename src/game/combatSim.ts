@@ -12,6 +12,10 @@ import { CombatControlInput } from './gamepad';
 
 export const ARENA_HALF_SIZE = 9.2;
 export const FIXED_DT = 1 / 60;
+export const SUDDEN_DEATH_START_SEC = 30;
+export const SUDDEN_DEATH_DURATION_SEC = 30;
+export const SUDDEN_DEATH_DPS = 1;
+const SUDDEN_DEATH_TICK_INTERVAL = 0.5;
 const BASE_MOVE_SPEED = 5.4;
 const BASE_SHOT_SPEED = 14.2;
 
@@ -112,6 +116,7 @@ export interface FighterState {
   invulnerableTimer: number;
   hitFlashTimer: number;
   trapDamageCooldown: number;
+  suddenDeathBurnAccum: number;
   slowedFactor: number;
 }
 
@@ -212,12 +217,17 @@ export type CombatEvent =
   | { type: 'trap_trigger'; kind: TrapKind; x: number; z: number }
   | { type: 'crystal_crack'; x: number; z: number }
   | { type: 'crystal_shatter'; x: number; z: number }
+  | { type: 'sudden_death_start' }
   | { type: 'ko'; outcome: CombatOutcome };
 
 export interface CombatState {
   setup: CombatSetup;
   arenaMode: ArenaMode;
   elapsed: number;
+  suddenDeathEnabled: boolean;
+  suddenDeathProgress: number; // 0..1 (0 before 30s, linear to 1 at 60s)
+  suddenDeathSafeHalfSize: number; // shrinks evenly from ARENA_HALF_SIZE to 0
+  suddenDeathAnnounced: boolean;
   hitstopTimer: number;
   shakeIntensity: number;
   paused: boolean;
@@ -291,6 +301,7 @@ function createFighter(
     invulnerableTimer: 0,
     hitFlashTimer: 0,
     trapDamageCooldown: 0,
+    suddenDeathBurnAccum: 0,
     slowedFactor: 1,
   };
 }
@@ -487,13 +498,18 @@ export function generateArenaObstacles(
 export function createCombatState(
   setup: CombatSetup,
   arenaMode: ArenaMode,
-  layoutSeed?: number
+  layoutSeed?: number,
+  suddenDeathEnabled = true
 ): CombatState {
   const { barriers, traps, crystals } = generateArenaObstacles(arenaMode, layoutSeed);
   return {
     setup,
     arenaMode,
     elapsed: 0,
+    suddenDeathEnabled,
+    suddenDeathProgress: 0,
+    suddenDeathSafeHalfSize: ARENA_HALF_SIZE,
+    suddenDeathAnnounced: false,
     hitstopTimer: 0,
     shakeIntensity: 0,
     paused: false,
@@ -740,6 +756,37 @@ function damageCrystal(
   }
 }
 
+/**
+ * Returns true if the given world coordinate (x, z) is currently covered by
+ * the encroaching Arena Sudden Death lava ring.
+ */
+export function isInSuddenDeathLava(
+  state: Pick<CombatState, 'suddenDeathEnabled' | 'suddenDeathProgress' | 'suddenDeathSafeHalfSize'>,
+  x: number,
+  z: number
+): boolean {
+  if (!state.suddenDeathEnabled || state.suddenDeathProgress <= 0) return false;
+  if (state.suddenDeathSafeHalfSize <= 0.05) return true;
+  return (
+    Math.abs(x) > state.suddenDeathSafeHalfSize ||
+    Math.abs(z) > state.suddenDeathSafeHalfSize
+  );
+}
+
+function applySuddenDeathBurn(state: CombatState, target: FighterState, amount: number): void {
+  target.hp = Math.max(0, Number((target.hp - amount).toFixed(2)));
+  target.hitFlashTimer = Math.max(target.hitFlashTimer, 0.12);
+  state.shakeIntensity = Math.min(1.0, Math.max(state.shakeIntensity, 0.05));
+  spawnSparks(state, target.x, target.z, '#ff4500', 6, 3.4);
+  state.events.push({
+    type: 'hit',
+    x: target.x,
+    z: target.z,
+    damage: amount,
+    targetRole: target.role,
+  });
+}
+
 function stepFixed(
   state: CombatState,
   attackerInput: CombatControlInput,
@@ -754,6 +801,21 @@ function stepFixed(
   }
 
   state.elapsed += dt;
+
+  // 0. Update Arena Sudden Death encroaching lava (starts at 30s, covers 100% by 60s)
+  if (state.suddenDeathEnabled && state.elapsed >= SUDDEN_DEATH_START_SEC) {
+    if (!state.suddenDeathAnnounced) {
+      state.suddenDeathAnnounced = true;
+      state.shakeIntensity = Math.min(1.0, Math.max(state.shakeIntensity, 0.45));
+      state.events.push({ type: 'sudden_death_start' });
+    }
+    const rawProgress = (state.elapsed - SUDDEN_DEATH_START_SEC) / SUDDEN_DEATH_DURATION_SEC;
+    state.suddenDeathProgress = Math.max(0, Math.min(1, rawProgress));
+    state.suddenDeathSafeHalfSize = Math.max(0, ARENA_HALF_SIZE * (1 - state.suddenDeathProgress));
+  } else {
+    state.suddenDeathProgress = 0;
+    state.suddenDeathSafeHalfSize = ARENA_HALF_SIZE;
+  }
 
   // 1. Update Phasing Barriers (solid -> phasing -> sunken)
   for (const b of state.barriers) {
@@ -889,6 +951,18 @@ function stepFixed(
           break;
         }
       }
+    }
+
+    // Check Arena Sudden Death Lava (affects ALL units — ground & flying — at -1 HP/sec)
+    if (isInSuddenDeathLava(state, f.x, f.z)) {
+      f.suddenDeathBurnAccum += dt;
+      const tickDamage = SUDDEN_DEATH_DPS * SUDDEN_DEATH_TICK_INTERVAL;
+      while (f.suddenDeathBurnAccum >= SUDDEN_DEATH_TICK_INTERVAL - 1e-6) {
+        f.suddenDeathBurnAccum -= SUDDEN_DEATH_TICK_INTERVAL;
+        applySuddenDeathBurn(state, f, tickDamage);
+      }
+    } else {
+      f.suddenDeathBurnAccum = Math.max(0, f.suddenDeathBurnAccum - dt * 0.5);
     }
 
     // Trigger attack

@@ -13,6 +13,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const phase = useArchonStore((s) => s.phase);
   const gameMode = useArchonStore((s) => s.gameMode);
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const difficulty = useArchonStore((s) => s.difficulty);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const renderMode = useArchonStore((s) => s.renderMode);
@@ -24,6 +25,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
 
   const setGameMode = useArchonStore((s) => s.setGameMode);
   const setArenaMode = useArchonStore((s) => s.setArenaMode);
+  const setSuddenDeathEnabled = useArchonStore((s) => s.setSuddenDeathEnabled);
   const setDifficulty = useArchonStore((s) => s.setDifficulty);
   const setGraphicsQuality = useArchonStore((s) => s.setGraphicsQuality);
   const setRenderMode = useArchonStore((s) => s.setRenderMode);
@@ -217,6 +219,40 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
                 <div className="text-[11px] text-slate-400 mt-0.5">{a.desc}</div>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Arena Sudden Death Toggle */}
+        <div className="mb-5">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label className="block text-[11px] uppercase tracking-wider text-amber-300/80">
+              🔥 Arena Sudden Death
+            </label>
+            <span className="text-[11px] text-slate-400">
+              Ab 30 s wächst Lava nach innen (−1 HP/s)
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setSuddenDeathEnabled(true)}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition ${
+                suddenDeathEnabled
+                  ? 'bg-orange-500/25 border-orange-400 text-orange-100 shadow-[0_0_14px_rgba(249,115,22,0.2)]'
+                  : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              🔥 Ein (Standard)
+            </button>
+            <button
+              onClick={() => setSuddenDeathEnabled(false)}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition ${
+                !suddenDeathEnabled
+                  ? 'bg-slate-500/30 border-slate-300 text-slate-100'
+                  : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              Aus (Kein Zeitlimit)
+            </button>
           </div>
         </div>
 

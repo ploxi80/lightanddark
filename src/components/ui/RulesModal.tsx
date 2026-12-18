@@ -182,6 +182,7 @@ export const RulesModal: React.FC = () => {
                   <li><strong>Wasser-/Sumpfzonen:</strong> Verlangsamen Bodenfiguren.</li>
                   <li><strong>Zerstörbare Kristalle:</strong> Bieten Deckung, bekommen Risse und zerbersten bei Treffern.</li>
                   <li><strong>Flug-Regel:</strong> Fliegende Einheiten ignorieren Bodenfallen (Lava, Stacheln, Wasser), nicht jedoch hohe solide Säulen/Kristalle.</li>
+                  <li><strong>🔥 Arena Sudden Death (Standard: Ein):</strong> Lebt nach <strong>30 Sekunden</strong> noch niemand allein, frisst sich glühende Lava binnen 30 s gleichmäßig von allen 4 Rändern nach innen und verursacht bei <strong>allen Einheiten</strong> (auch fliegenden) <strong>−1 HP/Sek.</strong></li>
                 </ul>
               </div>
             </>

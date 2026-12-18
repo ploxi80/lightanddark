@@ -46,7 +46,10 @@ import {
   createCombatState,
   generateArenaObstacles,
   getProjectileVisualKind,
+  isInSuddenDeathLava,
   stepCombatSimulation,
+  SUDDEN_DEATH_DURATION_SEC,
+  SUDDEN_DEATH_START_SEC,
 } from '../combatSim';
 import { chooseBoardAiAction, computeCombatAiInput } from '../ai';
 import { useArchonStore } from '../store';
@@ -1352,5 +1355,145 @@ describe('Upgraded Board AI & Phoenix-Mirror Combat AI', () => {
     expect(ahead.slash.x).toBeCloseTo(0, 5);
     expect(ahead.slash.z).toBeCloseTo(0, 5);
     expect(ahead.slash.angle).toBeCloseTo(-Math.PI / 2, 5);
+  });
+});
+
+describe('Arena Sudden Death (Encroaching Lava after 30s)', () => {
+  const makeSuddenDeathSetup = () => ({
+    tile: { col: 4, row: 4 },
+    tileLabel: 'E5',
+    tileLuminance: 2,
+    attacker: {
+      pieceId: 'light_knight',
+      unitId: 'knight' as const,
+      side: 'light' as const,
+      originalFaction: 'light' as const,
+      startHp: 20,
+      maxHp: 20,
+      colorBonus: 3,
+      isElemental: false,
+    },
+    defender: {
+      pieceId: 'dark_dragon',
+      unitId: 'dragon' as const,
+      side: 'dark' as const,
+      originalFaction: 'dark' as const,
+      startHp: 20,
+      maxHp: 20,
+      colorBonus: 3,
+      isElemental: false,
+    },
+  });
+
+  it('activates at 30s, shrinks safe zone linearly to 0 by 60s, and emits sudden_death_start once', () => {
+    const sim = createCombatState(makeSuddenDeathSetup(), 'classic', 77, true);
+    sim.barriers = [];
+    // Keep both fighters safely in the center so they stay alive until 60s
+    sim.attacker.x = -1.2;
+    sim.attacker.z = 0;
+    sim.defender.x = 1.2;
+    sim.defender.z = 0;
+
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+    const stepDt = 1 / 60;
+    let startEventCount = 0;
+
+    // 1. Advance to 29.5s -> Sudden Death not yet active
+    for (let i = 0; i < 29.5 * 60; i++) {
+      const evs = stepCombatSimulation(sim, idle, idle, stepDt);
+      startEventCount += evs.filter((e) => e.type === 'sudden_death_start').length;
+    }
+    expect(sim.suddenDeathProgress).toBe(0);
+    expect(sim.suddenDeathSafeHalfSize).toBeCloseTo(ARENA_HALF_SIZE, 4);
+    expect(isInSuddenDeathLava(sim, 8.5, 0)).toBe(false);
+    expect(startEventCount).toBe(0);
+
+    // 2. Advance to 45s (halfway through 30s -> 60s)
+    for (let i = 0; i < 15.5 * 60; i++) {
+      const evs = stepCombatSimulation(sim, idle, idle, stepDt);
+      startEventCount += evs.filter((e) => e.type === 'sudden_death_start').length;
+    }
+    expect(startEventCount).toBe(1);
+    expect(sim.suddenDeathProgress).toBeCloseTo(
+      (45 - SUDDEN_DEATH_START_SEC) / SUDDEN_DEATH_DURATION_SEC,
+      2
+    );
+    expect(sim.suddenDeathSafeHalfSize).toBeCloseTo(ARENA_HALF_SIZE * 0.5, 1);
+    expect(isInSuddenDeathLava(sim, 0, 0)).toBe(false);
+    expect(isInSuddenDeathLava(sim, 6.0, 0)).toBe(true);
+    expect(isInSuddenDeathLava(sim, 0, -6.0)).toBe(true);
+
+    // 3. Advance to 60.5s -> 100% floor covered in lava
+    for (let i = 0; i < 15.5 * 60 && !sim.finished; i++) {
+      const evs = stepCombatSimulation(sim, idle, idle, stepDt);
+      startEventCount += evs.filter((e) => e.type === 'sudden_death_start').length;
+    }
+    expect(startEventCount).toBe(1);
+    expect(sim.suddenDeathProgress).toBe(1);
+    expect(sim.suddenDeathSafeHalfSize).toBe(0);
+    expect(isInSuddenDeathLava(sim, 0, 0)).toBe(true);
+  });
+
+  it('deals -1 HP/sec to BOTH ground and flying units on Sudden Death lava while sparing the safe center', () => {
+    const sim = createCombatState(makeSuddenDeathSetup(), 'classic', 88, true);
+    sim.barriers = [];
+    // Jump directly to 45s (safeHalfSize = 4.6)
+    sim.elapsed = 45;
+    sim.suddenDeathAnnounced = true;
+    sim.suddenDeathProgress = 0.5;
+    sim.suddenDeathSafeHalfSize = ARENA_HALF_SIZE * 0.5;
+
+    // Place ground unit (Knight) INSIDE safe zone (x = 0, z = 0)
+    // and flying unit (Dragon) OUTSIDE in Sudden Death lava (x = 7.5, z = 0)
+    sim.attacker.x = 0;
+    sim.attacker.z = 0;
+    sim.defender.x = 7.5;
+    sim.defender.z = 0;
+    expect(sim.attacker.isFlying).toBe(false);
+    expect(sim.defender.isFlying).toBe(true);
+
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+    const stepDt = 1 / 60;
+    // Simulate exactly 4.0 seconds (safeHalfSize shrinks from 4.6 -> ~3.37, so (0,0) stays safe!)
+    for (let i = 0; i < 4 * 60; i++) {
+      stepCombatSimulation(sim, idle, idle, stepDt);
+    }
+
+    // Knight in safe center takes 0 damage; Flying Dragon on lava loses exactly 4.0 HP (-1 HP/s)
+    expect(sim.attacker.hp).toBe(20);
+    expect(sim.defender.hp).toBeCloseTo(16, 2);
+
+    // Now move ground Knight onto lava too and simulate another 3.0 seconds
+    sim.attacker.x = -7.5;
+    for (let i = 0; i < 3 * 60; i++) {
+      stepCombatSimulation(sim, idle, idle, stepDt);
+    }
+    expect(sim.attacker.hp).toBeCloseTo(17, 2);
+    expect(sim.defender.hp).toBeCloseTo(13, 2);
+  });
+
+  it('defaults to enabled in store and can be toggled off to disable Sudden Death completely', () => {
+    const store = useArchonStore.getState();
+    expect(store.suddenDeathEnabled).toBe(true);
+    store.setSuddenDeathEnabled(false);
+    expect(useArchonStore.getState().suddenDeathEnabled).toBe(false);
+    store.setSuddenDeathEnabled(true);
+    expect(useArchonStore.getState().suddenDeathEnabled).toBe(true);
+
+    // Simulation with suddenDeathEnabled = false never spawns lava or deals burn damage even at 65s
+    const sim = createCombatState(makeSuddenDeathSetup(), 'classic', 99, false);
+    sim.barriers = [];
+    sim.elapsed = 62;
+    sim.attacker.x = -8.0;
+    sim.defender.x = 8.0;
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+    for (let i = 0; i < 3 * 60; i++) {
+      stepCombatSimulation(sim, idle, idle, 1 / 60);
+    }
+    expect(sim.suddenDeathProgress).toBe(0);
+    expect(sim.suddenDeathSafeHalfSize).toBe(ARENA_HALF_SIZE);
+    expect(isInSuddenDeathLava(sim, 8.0, 0)).toBe(false);
+    expect(sim.attacker.hp).toBe(20);
+    expect(sim.defender.hp).toBe(20);
   });
 });

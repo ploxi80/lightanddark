@@ -797,10 +797,31 @@ export function computeCombatAiInput(
   }
 
   const wallMargin = ARENA_HALF_SIZE - 1.5;
-  if (self.x > wallMargin) steerX -= 1.65;
-  if (self.x < -wallMargin) steerX += 1.65;
-  if (self.z > wallMargin) steerZ -= 1.65;
-  if (self.z < -wallMargin) steerZ += 1.65;
+  const effectiveMargin =
+    state.suddenDeathEnabled && state.suddenDeathProgress > 0
+      ? Math.min(wallMargin, Math.max(0.35, state.suddenDeathSafeHalfSize - self.radius - 0.75))
+      : wallMargin;
+  const marginPush =
+    state.suddenDeathEnabled && state.suddenDeathProgress > 0
+      ? 3.2 * Math.max(0.65, dodgeSkill)
+      : 1.65;
+  if (self.x > effectiveMargin) steerX -= marginPush;
+  if (self.x < -effectiveMargin) steerX += marginPush;
+  if (self.z > effectiveMargin) steerZ -= marginPush;
+  if (self.z < -effectiveMargin) steerZ += marginPush;
+
+  // Extra strong center pull if actually standing on encroaching Sudden Death lava
+  if (
+    state.suddenDeathEnabled &&
+    state.suddenDeathProgress > 0 &&
+    state.suddenDeathSafeHalfSize > 0.5 &&
+    (Math.abs(self.x) > state.suddenDeathSafeHalfSize ||
+      Math.abs(self.z) > state.suddenDeathSafeHalfSize)
+  ) {
+    const cDist = Math.max(0.01, Math.hypot(self.x, self.z));
+    steerX += (-self.x / cDist) * 4.5 * Math.max(0.6, dodgeSkill);
+    steerZ += (-self.z / cDist) * 4.5 * Math.max(0.6, dodgeSkill);
+  }
 
   // Normalize steering
   const sLen = Math.hypot(steerX, steerZ);

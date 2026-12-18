@@ -244,6 +244,9 @@ export default function App() {
         case 'trap_trigger':
           soundManager.playTrapTrigger(ev.kind);
           break;
+        case 'sudden_death_start':
+          soundManager.playTrapTrigger('lava');
+          break;
         case 'crystal_crack':
           soundManager.playCrystalCrack();
           break;

@@ -19,6 +19,7 @@ import {
   getArenaFloorTexture,
   getPowerPointRuneTexture,
   getStoneBumpTexture,
+  getSuddenDeathLavaTexture,
 } from './textures';
 import { soundManager } from '../../audio/sound';
 
@@ -76,6 +77,120 @@ const ArenaAmbientParticles: React.FC<{ biome: 'light' | 'mid' | 'dark'; count: 
     );
   });
 
+const SUDDEN_DEATH_VERT = /* glsl */ `
+  varying vec2 vWorldXZ;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldXZ = wp.xz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const SUDDEN_DEATH_FRAG = /* glsl */ `
+  uniform sampler2D uLavaTex;
+  uniform float uTime;
+  uniform float uSafeHalf;
+  uniform float uProgress;
+  varying vec2 vWorldXZ;
+
+  void main() {
+    float cheb = max(abs(vWorldXZ.x), abs(vWorldXZ.y));
+    float fullFade = 1.0 - smoothstep(0.92, 1.0, uProgress);
+    float ripple = sin(vWorldXZ.x * 2.4 + uTime * 3.2) * cos(vWorldXZ.y * 2.4 - uTime * 2.7) * 0.14 * fullFade;
+    float distIntoLava = cheb - (uSafeHalf + ripple) + smoothstep(0.96, 1.0, uProgress) * 0.55;
+
+    if (distIntoLava < -0.38) discard;
+
+    vec2 uv1 = vWorldXZ * 0.15 + vec2(uTime * 0.042, uTime * 0.028);
+    vec2 uv2 = vWorldXZ * 0.23 - vec2(uTime * 0.031, -uTime * 0.046);
+    vec3 tex1 = texture2D(uLavaTex, uv1).rgb;
+    vec3 tex2 = texture2D(uLavaTex, uv2).rgb;
+    vec3 magma = mix(tex1, tex2, 0.45);
+
+    float pulse = 0.88 + 0.18 * sin(uTime * 3.8 + cheb * 1.35);
+    vec3 lavaColor = vec3(0.76, 0.06, 0.02) + magma * vec3(1.18, 0.54, 0.12) * pulse;
+
+    float rim = smoothstep(0.56, 0.0, abs(distIntoLava));
+    vec3 edgeColor = mix(
+      vec3(1.0, 0.30, 0.02),
+      vec3(1.0, 0.90, 0.28),
+      smoothstep(0.22, 0.0, abs(distIntoLava))
+    );
+    vec3 col = mix(lavaColor, edgeColor, rim * 0.86 * fullFade);
+
+    float alpha = smoothstep(-0.38, 0.05, distIntoLava) * 0.93;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+/**
+ * Single-draw-call GPU shader floor overlay for Arena Sudden Death.
+ * Stays hidden until t >= 30s, then creeps evenly inward from all 4 edges
+ * over 30s with boiling red-orange magma and a glowing molten leading rim.
+ */
+const SuddenDeathLava3D: React.FC<{ combatRef: React.MutableRefObject<CombatState> }> = React.memo(
+  ({ combatRef }) => {
+    const meshRef = useRef<THREE.Mesh>(null);
+    const lavaTex = useMemo(() => getSuddenDeathLavaTexture(), []);
+
+    const geometry = useMemo(
+      () => new THREE.PlaneGeometry(ARENA_HALF_SIZE * 2 + 0.2, ARENA_HALF_SIZE * 2 + 0.2),
+      []
+    );
+
+    const material = useMemo(
+      () =>
+        new THREE.ShaderMaterial({
+          vertexShader: SUDDEN_DEATH_VERT,
+          fragmentShader: SUDDEN_DEATH_FRAG,
+          uniforms: {
+            uLavaTex: { value: lavaTex },
+            uTime: { value: 0 },
+            uSafeHalf: { value: ARENA_HALF_SIZE },
+            uProgress: { value: 0 },
+          },
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      [lavaTex]
+    );
+
+    useEffect(() => {
+      return () => {
+        geometry.dispose();
+        material.dispose();
+      };
+    }, [geometry, material]);
+
+    useFrame((state) => {
+      const mesh = meshRef.current;
+      if (!mesh) return;
+      const sim = combatRef.current;
+      if (!sim.suddenDeathEnabled || sim.suddenDeathProgress <= 0) {
+        mesh.visible = false;
+        return;
+      }
+      mesh.visible = true;
+      material.uniforms.uTime.value = state.clock.elapsedTime;
+      material.uniforms.uSafeHalf.value = sim.suddenDeathSafeHalfSize;
+      material.uniforms.uProgress.value = sim.suddenDeathProgress;
+    });
+
+    return (
+      <mesh
+        ref={meshRef}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.018, 0]}
+        geometry={geometry}
+        material={material}
+        visible={false}
+        renderOrder={2}
+      />
+    );
+  }
+);
+
 export interface CombatHudSnapshot {
   attackerHp: number;
   attackerMaxHp: number;
@@ -90,6 +205,9 @@ export interface CombatHudSnapshot {
   outcome: CombatOutcome | null;
   countdownRemaining: number;
   showFightBanner: boolean;
+  suddenDeathEnabled: boolean;
+  suddenDeathActive: boolean;
+  suddenDeathProgress: number;
 }
 
 export type CombatAiFn = (
@@ -144,6 +262,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 }) => {
   const combatSetup = useArchonStore((s) => s.combatSetup)!;
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const gameMode = useArchonStore((s) => s.gameMode);
   const difficulty = useArchonStore((s) => s.difficulty);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
@@ -152,7 +271,9 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
   const { camera, pointer, raycaster } = useThree();
 
-  const combatRef = useRef<CombatState>(createCombatState(combatSetup, arenaMode));
+  const combatRef = useRef<CombatState>(
+    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled)
+  );
   const attackerMeshRef = useRef<THREE.Group>(null);
   const defenderMeshRef = useRef<THREE.Group>(null);
 
@@ -416,6 +537,9 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         outcome: sim.outcome,
         countdownRemaining: countdownRef.current,
         showFightBanner: fightBannerTimerRef.current > 0,
+        suddenDeathEnabled: sim.suddenDeathEnabled,
+        suddenDeathActive: sim.suddenDeathEnabled && sim.suddenDeathProgress > 0,
+        suddenDeathProgress: sim.suddenDeathProgress,
       });
     }
 
@@ -525,6 +649,9 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
           depthWrite={false}
         />
       </mesh>
+
+      {/* Arena Sudden Death Encroaching Lava Floor Overlay (0 active draws before 30s) */}
+      <SuddenDeathLava3D combatRef={combatRef} />
 
       {/* Outer Magma Moat / Sunlit Courtyard */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]}>

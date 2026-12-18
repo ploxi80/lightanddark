@@ -12,6 +12,7 @@ interface TextureCache {
   arenaDark?: THREE.CanvasTexture;
   waterPool?: THREE.CanvasTexture;
   lavaFissure?: THREE.CanvasTexture;
+  suddenDeathLava?: THREE.CanvasTexture;
   armorBump?: THREE.CanvasTexture;
   scaleBump?: THREE.CanvasTexture;
   rockBump?: THREE.CanvasTexture;
@@ -483,6 +484,78 @@ export function getWaterPoolTexture(): THREE.CanvasTexture {
   return cache.waterPool;
 }
 
+/**
+ * Tileable procedural molten volcanic lava texture for Arena Sudden Death.
+ * Features deep glowing crimson magma, bright orange-yellow molten veins,
+ * and subtle dark basalt crust islands wrapped seamlessly across tile edges.
+ */
+export function getSuddenDeathLavaTexture(): THREE.CanvasTexture {
+  if (cache.suddenDeathLava) return cache.suddenDeathLava;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(6661);
+
+  // Molten crimson-red base
+  ctx.fillStyle = '#991b1b';
+  ctx.fillRect(0, 0, size, size);
+
+  const drawWrappedCircle = (
+    x: number,
+    y: number,
+    r: number,
+    innerColor: string,
+    outerColor: string
+  ) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const cx = x + ox;
+        const cy = y + oy;
+        if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+        const rg = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+        rg.addColorStop(0, innerColor);
+        rg.addColorStop(1, outerColor);
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  // Glowing bright red-orange magma pools
+  for (let i = 0; i < 38; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 18 + rand() * 36;
+    drawWrappedCircle(
+      x,
+      y,
+      r,
+      i % 3 === 0 ? 'rgba(254, 240, 138, 0.82)' : 'rgba(249, 115, 22, 0.78)',
+      'rgba(185, 28, 28, 0)'
+    );
+  }
+
+  // Cooled volcanic dark-red crust patches for rich lava texture contrast
+  for (let i = 0; i < 28; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 10 + rand() * 22;
+    drawWrappedCircle(x, y, r, 'rgba(69, 10, 10, 0.68)', 'rgba(69, 10, 10, 0)');
+  }
+
+  // Hot glowing magma blisters / cracks
+  for (let i = 0; i < 24; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 6 + rand() * 14;
+    drawWrappedCircle(x, y, r, 'rgba(255, 247, 173, 0.9)', 'rgba(255, 92, 0, 0)');
+  }
+
+  cache.suddenDeathLava = finalizeTexture(canvas, 1, true);
+  return cache.suddenDeathLava;
+}
+
 export function getArmorMetalBumpTexture(): THREE.CanvasTexture {
   if (cache.armorBump) return cache.armorBump;
   const size = 128;
@@ -594,6 +667,7 @@ export function disposeCachedTextures(): void {
   cache.arenaDark?.dispose();
   cache.waterPool?.dispose();
   cache.lavaFissure?.dispose();
+  cache.suddenDeathLava?.dispose();
   cache.armorBump?.dispose();
   cache.scaleBump?.dispose();
   cache.rockBump?.dispose();
@@ -612,6 +686,7 @@ export function disposeCachedTextures(): void {
   cache.arenaDark = undefined;
   cache.waterPool = undefined;
   cache.lavaFissure = undefined;
+  cache.suddenDeathLava = undefined;
   cache.armorBump = undefined;
   cache.scaleBump = undefined;
   cache.rockBump = undefined;
