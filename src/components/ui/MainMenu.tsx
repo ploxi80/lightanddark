@@ -3,6 +3,7 @@ import { useArchonStore } from '../../game/store';
 import { ArenaMode, Difficulty, GameMode } from '../../game/types';
 import { GearIcon } from './GamepadSettingsModal';
 import { FullscreenButton } from './FullscreenButton';
+import { InstallAppButton } from './InstallAppButton';
 
 interface MainMenuProps {
   connectedGamepads: number[];
@@ -63,8 +64,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto">
       <div className="relative panel-glass w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl border-amber-400/35">
-        {/* Top-Right Quick Controls: Fullscreen + Settings Gear */}
+        {/* Top-Right Quick Controls: Install PWA + Fullscreen + Settings Gear */}
         <div className="absolute top-5 right-5 flex items-center gap-2">
+          <InstallAppButton />
           <FullscreenButton variant="menu" />
           <button
             onClick={() => setSettingsOpen(true)}

@@ -99,7 +99,9 @@ export const PrivacyModal: React.FC = () => {
             </ul>
             <p className="mt-1.5">
               Diese Werte verlassen dein Endgerät nicht, werden nicht an Dritte übertragen und
-              können jederzeit über die Browser-Einstellungen gelöscht werden.
+              können jederzeit über die Browser-Einstellungen gelöscht werden. Bei Nutzung bzw.
+              Installation als Web-App (PWA) werden zudem die statischen Spieldateien rein lokal
+              im Browser-Cache gespeichert.
             </p>
           </section>
 
