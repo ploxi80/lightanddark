@@ -21,6 +21,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   const renderMode = useArchonStore((s) => s.renderMode);
   const combatSetup = useArchonStore((s) => s.combatSetup);
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const aimMode = useArchonStore((s) => s.aimMode);
   const gameMode = useArchonStore((s) => s.gameMode);
 
   if (phase !== 'combat' || !combatSetup) return null;
@@ -340,6 +341,12 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               <strong className="text-amber-300">Steuerung:</strong> WASD / Pfeile + Space/F ·{' '}
               Maus-Zielen + Linksklick ·{' '}
               <span className="text-sky-300">🎮 Gamepad (Links=Bewegen, Rechts=Zielen, A/RT=Feuer)</span>
+            </span>
+          )}
+
+          {aimMode === 'eight_way' && (
+            <span className="px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/40 text-amber-200 font-semibold">
+              🧭 8-Wege-Schuss
             </span>
           )}
 

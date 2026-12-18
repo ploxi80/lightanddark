@@ -47,6 +47,7 @@ import {
   generateArenaObstacles,
   getProjectileVisualKind,
   isInSuddenDeathLava,
+  snapDirectionTo8Way,
   stepCombatSimulation,
   SUDDEN_DEATH_DURATION_SEC,
   SUDDEN_DEATH_START_SEC,
@@ -1690,5 +1691,135 @@ describe('Cinematic Combat Intro ("VS" Showdown) Transition', () => {
     // 5. SoundManager ascend & sword clash methods are safe in headless test environment
     expect(() => soundManager.playCombatAscend()).not.toThrow();
     expect(() => soundManager.playSwordClash()).not.toThrow();
+  });
+});
+
+describe('Arena Aim Mode (Free 360° vs Classic 8-Way)', () => {
+  it('snaps arbitrary vectors cleanly to the nearest 8 compass directions', () => {
+    const east = snapDirectionTo8Way(Math.cos((12 * Math.PI) / 180), Math.sin((12 * Math.PI) / 180));
+    expect(east.x).toBeCloseTo(1, 5);
+    expect(east.z).toBeCloseTo(0, 5);
+
+    const southEast = snapDirectionTo8Way(
+      Math.cos((35 * Math.PI) / 180),
+      Math.sin((35 * Math.PI) / 180)
+    );
+    expect(southEast.x).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(southEast.z).toBeCloseTo(Math.SQRT1_2, 5);
+
+    const south = snapDirectionTo8Way(
+      Math.cos((105 * Math.PI) / 180),
+      Math.sin((105 * Math.PI) / 180)
+    );
+    expect(south.x).toBeCloseTo(0, 5);
+    expect(south.z).toBeCloseTo(1, 5);
+
+    const northWest = snapDirectionTo8Way(-0.8, -0.65);
+    expect(northWest.x).toBeCloseTo(-Math.SQRT1_2, 5);
+    expect(northWest.z).toBeCloseTo(-Math.SQRT1_2, 5);
+  });
+
+  it('fires free 360° shots by default, snaps shots to 8-way when enabled, and preserves smooth analog movement', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'archer_1',
+        unitId: 'archer',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 0,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'manticore_1',
+        unitId: 'manticore',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 0,
+        isElemental: false,
+      },
+    };
+
+    const aimAngle = (20 * Math.PI) / 180; // 20 degrees (between East 0° and SE 45°)
+    const moveAngle = (15 * Math.PI) / 180; // 15 degrees smooth analog movement
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+
+    // 1. Default 'free' mode: shot flies at exact 20° angle
+    const freeSim = createCombatState(setup, 'classic', 11, false, 'free');
+    freeSim.barriers = [];
+    freeSim.attacker.cooldown = 0;
+    stepCombatSimulation(
+      freeSim,
+      {
+        moveX: Math.cos(moveAngle),
+        moveZ: Math.sin(moveAngle),
+        aimX: Math.cos(aimAngle),
+        aimZ: Math.sin(aimAngle),
+        fire: true,
+      },
+      idle,
+      1 / 60
+    );
+    expect(freeSim.projectiles.length).toBe(1);
+    const freeProj = freeSim.projectiles[0];
+    expect(Math.atan2(freeProj.vz, freeProj.vx)).toBeCloseTo(aimAngle, 3);
+
+    // 2. Classic 'eight_way' mode: 20° shot snaps cleanly to 0° (East), while movement stays smooth 15°
+    const eightSim = createCombatState(setup, 'classic', 11, false, 'eight_way');
+    eightSim.barriers = [];
+    eightSim.attacker.cooldown = 0;
+    const startX = eightSim.attacker.x;
+    const startZ = eightSim.attacker.z;
+    // Step 1: move smoothly without firing
+    stepCombatSimulation(
+      eightSim,
+      {
+        moveX: Math.cos(moveAngle),
+        moveZ: Math.sin(moveAngle),
+        fire: false,
+      },
+      idle,
+      1 / 60
+    );
+    const actualMoveAngle = Math.atan2(eightSim.attacker.z - startZ, eightSim.attacker.x - startX);
+    expect(actualMoveAngle).toBeCloseTo(moveAngle, 3);
+
+    // Step 2: fire at 20° -> snaps to 0° (East)
+    stepCombatSimulation(
+      eightSim,
+      {
+        moveX: 0,
+        moveZ: 0,
+        aimX: Math.cos(aimAngle),
+        aimZ: Math.sin(aimAngle),
+        fire: true,
+      },
+      idle,
+      1 / 60
+    );
+    expect(eightSim.projectiles.length).toBe(1);
+    const eightProj = eightSim.projectiles[0];
+    expect(Math.atan2(eightProj.vz, eightProj.vx)).toBeCloseTo(0, 4);
+
+    // 3. AI in 'eight_way' mode also emits snapped 8-way aim vectors
+    const aiInput = computeCombatAiInput(eightSim, 'defender', 'hard');
+    if (aiInput.aimX !== undefined && aiInput.aimZ !== undefined) {
+      const snappedAi = snapDirectionTo8Way(aiInput.aimX, aiInput.aimZ);
+      expect(aiInput.aimX).toBeCloseTo(snappedAi.x, 4);
+      expect(aiInput.aimZ).toBeCloseTo(snappedAi.z, 4);
+    }
+
+    // 4. Store defaults to 'free' and toggles cleanly
+    expect(useArchonStore.getState().aimMode).toBe('free');
+    useArchonStore.getState().setAimMode('eight_way');
+    expect(useArchonStore.getState().aimMode).toBe('eight_way');
+    useArchonStore.getState().setAimMode('free');
+    expect(useArchonStore.getState().aimMode).toBe('free');
   });
 });

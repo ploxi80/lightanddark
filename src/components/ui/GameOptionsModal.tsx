@@ -14,12 +14,14 @@ export const GameOptionsModal: React.FC<GameOptionsModalProps> = ({ connectedGam
   const difficulty = useArchonStore((s) => s.difficulty);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const aimMode = useArchonStore((s) => s.aimMode);
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
 
   const setRenderMode = useArchonStore((s) => s.setRenderMode);
   const setDifficulty = useArchonStore((s) => s.setDifficulty);
   const setGraphicsQuality = useArchonStore((s) => s.setGraphicsQuality);
   const setArenaMode = useArchonStore((s) => s.setArenaMode);
+  const setAimMode = useArchonStore((s) => s.setAimMode);
   const setSuddenDeathEnabled = useArchonStore((s) => s.setSuddenDeathEnabled);
 
   if (!gameOptionsOpen) return null;
@@ -212,6 +214,46 @@ export const GameOptionsModal: React.FC<GameOptionsModalProps> = ({ connectedGam
                 }`}
               >
                 Aus (Kein Zeitlimit)
+              </button>
+            </div>
+          </div>
+
+          {/* Arena Aiming Mode (Free 360° vs Classic 8-Way) */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label className="block text-[11px] uppercase tracking-wider text-amber-300/80">
+                🎯 Schussrichtung (Arena)
+              </label>
+              <span className="text-[11px] text-slate-400">
+                Gilt für Spieler &amp; KI (Bewegung bleibt flüssig)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                onClick={() => setAimMode('free')}
+                className={`text-left p-2.5 px-3 rounded-xl border transition ${
+                  aimMode === 'free'
+                    ? 'bg-sky-500/25 border-sky-300 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.2)]'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                <div className="font-semibold text-xs">🎯 Frei / 360° (Standard)</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Schießt exakt dorthin, wo Maus oder Gamepad hinzielen
+                </div>
+              </button>
+              <button
+                onClick={() => setAimMode('eight_way')}
+                className={`text-left p-2.5 px-3 rounded-xl border transition ${
+                  aimMode === 'eight_way'
+                    ? 'bg-amber-400/25 border-amber-300 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.2)]'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                <div className="font-semibold text-xs">🧭 8 Richtungen (Klassisch)</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Original-Archon: Schüsse rasten auf 8 Richtungen (45°) ein
+                </div>
               </button>
             </div>
           </div>

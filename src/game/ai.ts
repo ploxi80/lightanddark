@@ -25,7 +25,7 @@ import {
   isSpellCastable,
 } from './spells';
 import { getOppositeFaction, getUnitDef } from './units';
-import { ARENA_HALF_SIZE, CombatState, FighterState } from './combatSim';
+import { ARENA_HALF_SIZE, CombatState, FighterState, snapDirectionTo8Way } from './combatSim';
 import { CombatControlInput } from './gamepad';
 
 export type BoardAiAction =
@@ -823,22 +823,19 @@ export function computeCombatAiInput(
     steerZ += (-self.z / cDist) * 4.5 * Math.max(0.6, dodgeSkill);
   }
 
-  // Normalize steering
-  const sLen = Math.hypot(steerX, steerZ);
-  const moveX = sLen > 0.05 ? steerX / sLen : 0;
-  const moveZ = sLen > 0.05 ? steerZ / sLen : 0;
-
   // 5. Aim calculation with velocity lead for ranged projectiles
   let aimX = toOppX;
   let aimZ = toOppZ;
+  let predRelX = dx;
+  let predRelZ = dz;
   if (self.attackType === 'projectile' && self.shotSpeed > 0) {
     const travelTime = (dist / self.shotSpeed) * leadSkill;
-    const predX = opp.x + opp.vx * travelTime - self.x;
-    const predZ = opp.z + opp.vz * travelTime - self.z;
-    const pLen = Math.hypot(predX, predZ);
+    predRelX = opp.x + opp.vx * travelTime - self.x;
+    predRelZ = opp.z + opp.vz * travelTime - self.z;
+    const pLen = Math.hypot(predRelX, predRelZ);
     if (pLen > 0.01) {
-      aimX = predX / pLen;
-      aimZ = predZ / pLen;
+      aimX = predRelX / pLen;
+      aimZ = predRelZ / pLen;
     }
   }
 
@@ -853,6 +850,31 @@ export function computeCombatAiInput(
     aimX = jx;
     aimZ = jz;
   }
+
+  // Classic 8-way aiming mode: AI actively lines up horizontal/vertical/45-deg firing lanes
+  let eightWayAligned = true;
+  if (state.aimMode === 'eight_way' && self.attackType === 'projectile') {
+    const snapped = snapDirectionTo8Way(aimX, aimZ);
+    aimX = snapped.x;
+    aimZ = snapped.z;
+    const along = predRelX * snapped.x + predRelZ * snapped.z;
+    const signedPerp = snapped.x * predRelZ - snapped.z * predRelX;
+    const perpDist = Math.abs(signedPerp);
+    const alignTol = opp.radius + 0.72 + stalemateBoost * 0.65;
+    eightWayAligned = along > 0 && perpDist <= alignTol;
+
+    if (!eightWayAligned && self.cooldown <= 0.4 && dist > 1.6) {
+      const perpSign = signedPerp >= 0 ? 1 : -1;
+      // Nudge smoothly onto the nearest 8-way firing line
+      steerX += -snapped.z * perpSign * (1.35 * Math.max(0.5, leadSkill));
+      steerZ += snapped.x * perpSign * (1.35 * Math.max(0.5, leadSkill));
+    }
+  }
+
+  // Normalize steering (after any 8-way line-up bias)
+  const sLen = Math.hypot(steerX, steerZ);
+  const moveX = sLen > 0.05 ? steerX / sLen : 0;
+  const moveZ = sLen > 0.05 ? steerZ / sLen : 0;
 
   // 6. Firing decision with asymmetric timing variation & Phoenix-mirror anti-sync
   let fire = false;
@@ -878,7 +900,10 @@ export function computeCombatAiInput(
       fire = dist <= triggerDist;
     } else {
       // Fire if clear line of sight OR shoot through destructible crystal blocking us
-      fire = (los || dist < 6.5) && Math.random() <= Math.min(1, fireAggression + stalemateBoost * 0.25);
+      fire =
+        eightWayAligned &&
+        (los || dist < 6.5) &&
+        Math.random() <= Math.min(1, fireAggression + stalemateBoost * 0.25);
     }
   }
 

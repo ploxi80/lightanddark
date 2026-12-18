@@ -442,6 +442,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 }) => {
   const combatSetup = useArchonStore((s) => s.combatSetup)!;
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const aimMode = useArchonStore((s) => s.aimMode);
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const gameMode = useArchonStore((s) => s.gameMode);
   const difficulty = useArchonStore((s) => s.difficulty);
@@ -450,10 +451,12 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const combatRef = useRef<CombatState>(
-    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled)
+    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled, aimMode)
   );
   const pausedRef = useRef(pausedExternal);
   pausedRef.current = pausedExternal;
+  const aimModeRef = useRef(aimMode);
+  aimModeRef.current = aimMode;
 
   const biome: 'light' | 'mid' | 'dark' =
     combatSetup.tileLuminance <= 1 ? 'light' : combatSetup.tileLuminance <= 3 ? 'mid' : 'dark';
@@ -564,6 +567,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 
       const sim = combatRef.current;
       sim.paused = pausedRef.current;
+      sim.aimMode = aimModeRef.current;
 
       const canvas = canvasRef.current;
       if (!canvas) {

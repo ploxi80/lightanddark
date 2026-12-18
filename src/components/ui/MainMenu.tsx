@@ -13,6 +13,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const phase = useArchonStore((s) => s.phase);
   const gameMode = useArchonStore((s) => s.gameMode);
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const aimMode = useArchonStore((s) => s.aimMode);
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const difficulty = useArchonStore((s) => s.difficulty);
   const renderMode = useArchonStore((s) => s.renderMode);
@@ -44,6 +45,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const viewLabel = renderMode === '3d' ? '3D-Diorama' : '2D-Fantasy';
   const arenaLabel = arenaMode === 'enhanced' ? 'Enhanced Arena' : 'Classic Arena';
   const suddenDeathLabel = suddenDeathEnabled ? 'Sudden Death: Ein' : 'Sudden Death: Aus';
+  const aimLabel = aimMode === 'eight_way' ? '8-Wege-Schuss' : '360° Zielen';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto">
@@ -113,7 +115,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
               )}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-              {viewLabel} · {diffLabel} · {arenaLabel} · {suddenDeathLabel}
+              {viewLabel} · {diffLabel} · {arenaLabel} · {suddenDeathLabel} · {aimLabel}
             </div>
           </div>
           <span className="shrink-0 text-xs font-semibold text-amber-300/90 group-hover:text-amber-200 transition">

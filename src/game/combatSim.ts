@@ -1,4 +1,5 @@
 import {
+  AimMode,
   ArenaMode,
   AttackType,
   CombatOutcome,
@@ -220,9 +221,23 @@ export type CombatEvent =
   | { type: 'sudden_death_start' }
   | { type: 'ko'; outcome: CombatOutcome };
 
+export function snapDirectionTo8Way(dirX: number, dirZ: number): { x: number; z: number } {
+  const len = Math.hypot(dirX, dirZ);
+  if (len <= 1e-6) return { x: 1, z: 0 };
+  const angle = Math.atan2(dirZ, dirX);
+  const snapped = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+  const cx = Math.cos(snapped);
+  const cz = Math.sin(snapped);
+  return {
+    x: Math.abs(cx) < 1e-12 ? 0 : cx,
+    z: Math.abs(cz) < 1e-12 ? 0 : cz,
+  };
+}
+
 export interface CombatState {
   setup: CombatSetup;
   arenaMode: ArenaMode;
+  aimMode: AimMode;
   elapsed: number;
   suddenDeathEnabled: boolean;
   suddenDeathProgress: number; // 0..1 (0 before 30s, linear to 1 at 60s)
@@ -499,12 +514,14 @@ export function createCombatState(
   setup: CombatSetup,
   arenaMode: ArenaMode,
   layoutSeed?: number,
-  suddenDeathEnabled = true
+  suddenDeathEnabled = true,
+  aimMode: AimMode = 'free'
 ): CombatState {
   const { barriers, traps, crystals } = generateArenaObstacles(arenaMode, layoutSeed);
   return {
     setup,
     arenaMode,
+    aimMode,
     elapsed: 0,
     suddenDeathEnabled,
     suddenDeathProgress: 0,
@@ -609,7 +626,7 @@ function performAttack(
 ): void {
   if (fighter.cooldown > 0) return;
 
-  // Determine firing direction (explicit aim > current facing)
+  // Determine firing direction (explicit aim > current facing), optionally quantized to classic 8-way
   let dirX = fighter.facingX;
   let dirZ = fighter.facingZ;
   if (input.aimX !== undefined && input.aimZ !== undefined) {
@@ -617,10 +634,15 @@ function performAttack(
     if (len > 0.05) {
       dirX = input.aimX / len;
       dirZ = input.aimZ / len;
-      fighter.facingX = dirX;
-      fighter.facingZ = dirZ;
     }
   }
+  if (state.aimMode === 'eight_way') {
+    const snapped = snapDirectionTo8Way(dirX, dirZ);
+    dirX = snapped.x;
+    dirZ = snapped.z;
+  }
+  fighter.facingX = dirX;
+  fighter.facingZ = dirZ;
 
   fighter.cooldown = fighter.cooldownDuration;
   state.events.push({ type: 'fire', attackType: fighter.attackType, side: fighter.side });
@@ -898,14 +920,28 @@ function stepFixed(
     }
 
     if (mLen > 0.08) {
-      f.facingX = mx / Math.max(1, mLen);
-      f.facingZ = mz / Math.max(1, mLen);
+      const fx = mx / Math.max(1, mLen);
+      const fz = mz / Math.max(1, mLen);
+      if (state.aimMode === 'eight_way') {
+        const snapped = snapDirectionTo8Way(fx, fz);
+        f.facingX = snapped.x;
+        f.facingZ = snapped.z;
+      } else {
+        f.facingX = fx;
+        f.facingZ = fz;
+      }
     }
     if (inp.aimX !== undefined && inp.aimZ !== undefined) {
       const aLen = Math.hypot(inp.aimX, inp.aimZ);
       if (aLen > 0.1) {
-        f.facingX = inp.aimX / aLen;
-        f.facingZ = inp.aimZ / aLen;
+        if (state.aimMode === 'eight_way') {
+          const snapped = snapDirectionTo8Way(inp.aimX, inp.aimZ);
+          f.facingX = snapped.x;
+          f.facingZ = snapped.z;
+        } else {
+          f.facingX = inp.aimX / aLen;
+          f.facingZ = inp.aimZ / aLen;
+        }
       }
     }
 

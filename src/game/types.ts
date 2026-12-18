@@ -11,6 +11,7 @@ export type GamePhase =
 
 export type GameMode = '1p_light' | '1p_dark' | '2p_local' | 'ai_vs_ai';
 export type ArenaMode = 'enhanced' | 'classic';
+export type AimMode = 'free' | 'eight_way';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type GraphicsQuality = 'high' | 'performance';
 export type RenderMode = '3d' | '2d';

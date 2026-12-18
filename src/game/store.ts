@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  AimMode,
   ArenaMode,
   BoardMoveRecord,
   BoardPiece,
@@ -52,6 +53,29 @@ const GAMEPAD_SETTINGS_KEY = 'archon_gamepad_settings_v1';
 const AUDIO_SETTINGS_KEY = 'archon_audio_settings_v1';
 const RENDER_MODE_KEY = 'archon_render_mode_v1';
 const SUDDEN_DEATH_KEY = 'archon_sudden_death_v1';
+const AIM_MODE_KEY = 'archon_aim_mode_v1';
+
+function loadAimMode(): AimMode {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(AIM_MODE_KEY);
+      if (raw === 'free' || raw === 'eight_way') return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'free';
+}
+
+function saveAimMode(mode: AimMode): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(AIM_MODE_KEY, mode);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadSuddenDeathEnabled(): boolean {
   try {
@@ -194,6 +218,7 @@ export interface ArchonStore {
   phase: GamePhase;
   gameMode: GameMode;
   arenaMode: ArenaMode;
+  aimMode: AimMode;
   suddenDeathEnabled: boolean;
   difficulty: Difficulty;
   graphicsQuality: GraphicsQuality;
@@ -249,6 +274,7 @@ export interface ArchonStore {
   startNewGame: (opts?: {
     gameMode?: GameMode;
     arenaMode?: ArenaMode;
+    aimMode?: AimMode;
     difficulty?: Difficulty;
     suddenDeathEnabled?: boolean;
   }) => void;
@@ -256,6 +282,7 @@ export interface ArchonStore {
   returnToMenu: () => void;
   setGameMode: (mode: GameMode) => void;
   setArenaMode: (mode: ArenaMode) => void;
+  setAimMode: (mode: AimMode) => void;
   setSuddenDeathEnabled: (enabled: boolean) => void;
   setDifficulty: (difficulty: Difficulty) => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
@@ -478,6 +505,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     phase: 'menu',
     gameMode: '1p_light',
     arenaMode: 'enhanced',
+    aimMode: loadAimMode(),
     suddenDeathEnabled: loadSuddenDeathEnabled(),
     difficulty: 'medium',
     graphicsQuality: 'high',
@@ -530,6 +558,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       const state = get();
       const gameMode = opts?.gameMode ?? state.gameMode;
       const arenaMode = opts?.arenaMode ?? state.arenaMode;
+      const aimMode = opts?.aimMode ?? state.aimMode;
       const difficulty = opts?.difficulty ?? state.difficulty;
       const suddenDeathEnabled = opts?.suddenDeathEnabled ?? state.suddenDeathEnabled;
       const cameraPreset: CameraPreset = gameMode === '1p_dark' ? 'dark' : 'light';
@@ -538,6 +567,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         phase: 'board',
         gameMode,
         arenaMode,
+        aimMode,
         suddenDeathEnabled,
         difficulty,
         cameraPreset,
@@ -626,6 +656,11 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     setGameMode: (gameMode) => set({ gameMode }),
     setArenaMode: (arenaMode) => set({ arenaMode }),
+    setAimMode: (aimMode) =>
+      set(() => {
+        saveAimMode(aimMode);
+        return { aimMode };
+      }),
     setSuddenDeathEnabled: (suddenDeathEnabled) =>
       set(() => {
         saveSuddenDeathEnabled(suddenDeathEnabled);

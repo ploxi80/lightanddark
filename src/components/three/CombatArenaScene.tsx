@@ -262,6 +262,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 }) => {
   const combatSetup = useArchonStore((s) => s.combatSetup)!;
   const arenaMode = useArchonStore((s) => s.arenaMode);
+  const aimMode = useArchonStore((s) => s.aimMode);
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const gameMode = useArchonStore((s) => s.gameMode);
   const difficulty = useArchonStore((s) => s.difficulty);
@@ -272,7 +273,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   const { camera, pointer, raycaster } = useThree();
 
   const combatRef = useRef<CombatState>(
-    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled)
+    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled, aimMode)
   );
   const attackerMeshRef = useRef<THREE.Group>(null);
   const defenderMeshRef = useRef<THREE.Group>(null);
@@ -413,6 +414,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     const sim = combatRef.current;
     const dt = Math.min(delta, 0.05);
     sim.paused = pausedExternal;
+    sim.aimMode = aimMode;
 
     if (moatMatRef.current && biome === 'dark') {
       moatMatRef.current.emissiveIntensity = 1.2 + Math.sin(state.clock.elapsedTime * 2.1) * 0.35;
