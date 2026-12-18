@@ -1,0 +1,620 @@
+import * as THREE from 'three';
+
+interface TextureCache {
+  marble?: THREE.CanvasTexture;
+  marbleBump?: THREE.CanvasTexture;
+  obsidian?: THREE.CanvasTexture;
+  obsidianBump?: THREE.CanvasTexture;
+  shifting?: THREE.CanvasTexture;
+  powerPointRune?: THREE.CanvasTexture;
+  arenaLight?: THREE.CanvasTexture;
+  arenaMid?: THREE.CanvasTexture;
+  arenaDark?: THREE.CanvasTexture;
+  waterPool?: THREE.CanvasTexture;
+  lavaFissure?: THREE.CanvasTexture;
+  armorBump?: THREE.CanvasTexture;
+  scaleBump?: THREE.CanvasTexture;
+  rockBump?: THREE.CanvasTexture;
+  coordStripCols?: THREE.CanvasTexture;
+  coordStripRows?: THREE.CanvasTexture;
+  labels: Map<string, THREE.CanvasTexture>;
+}
+
+const cache: TextureCache = {
+  labels: new Map(),
+};
+
+function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  repeat = 1,
+  srgb = true
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function getMarbleTexture(): THREE.CanvasTexture {
+  if (cache.marble) return cache.marble;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(101);
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.5, '#f8f5ef');
+  grad.addColorStop(1, '#ffffff');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle marble clouds
+  for (let i = 0; i < 45; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 18 + rand() * 48;
+    const rg = ctx.createRadialGradient(x, y, 2, x, y, r);
+    rg.addColorStop(0, `rgba(218, 210, 198, ${0.05 + rand() * 0.06})`);
+    rg.addColorStop(1, 'rgba(218, 210, 198, 0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Delicate golden-gray marble veins
+  for (let v = 0; v < 14; v++) {
+    ctx.beginPath();
+    let x = rand() * size;
+    let y = rand() * size;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 8; s++) {
+      x += (rand() - 0.35) * 45;
+      y += (rand() - 0.35) * 45;
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle =
+      v % 4 === 0 ? 'rgba(201, 164, 92, 0.22)' : 'rgba(130, 125, 118, 0.18)';
+    ctx.lineWidth = 0.7 + rand() * 1.6;
+    ctx.stroke();
+  }
+
+  // Subtle carved border
+  ctx.strokeStyle = 'rgba(190, 160, 95, 0.35)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+
+  cache.marble = finalizeTexture(canvas);
+  return cache.marble;
+}
+
+export function getObsidianTexture(): THREE.CanvasTexture {
+  if (cache.obsidian) return cache.obsidian;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(202);
+
+  const grad = ctx.createLinearGradient(0, 0, size, size);
+  grad.addColorStop(0, '#191524');
+  grad.addColorStop(0.5, '#110d1a');
+  grad.addColorStop(1, '#1e162b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Dark basalt grain & purple-crimson crystal veins
+  for (let i = 0; i < 60; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 12 + rand() * 35;
+    const rg = ctx.createRadialGradient(x, y, 1, x, y, r);
+    rg.addColorStop(0, `rgba(60, 35, 85, ${0.1 + rand() * 0.12})`);
+    rg.addColorStop(1, 'rgba(20, 12, 30, 0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  for (let v = 0; v < 12; v++) {
+    ctx.beginPath();
+    let x = rand() * size;
+    let y = rand() * size;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 6; s++) {
+      x += (rand() - 0.5) * 55;
+      y += (rand() - 0.5) * 55;
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle =
+      v % 3 === 0 ? 'rgba(175, 48, 86, 0.25)' : 'rgba(120, 88, 175, 0.2)';
+    ctx.lineWidth = 0.8 + rand() * 1.4;
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(148, 64, 110, 0.32)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, size - 8, size - 8);
+
+  cache.obsidian = finalizeTexture(canvas);
+  return cache.obsidian;
+}
+
+export function getShiftingTexture(): THREE.CanvasTexture {
+  if (cache.shifting) return cache.shifting;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(303);
+
+  ctx.fillStyle = '#c8c4d2';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle neutral stone texture (tinted dynamically by mesh material color!)
+  for (let i = 0; i < 70; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 10 + rand() * 34;
+    const rg = ctx.createRadialGradient(x, y, 1, x, y, r);
+    const v = rand() > 0.5 ? 245 : 140;
+    rg.addColorStop(0, `rgba(${v},${v},${v},0.16)`);
+    rg.addColorStop(1, `rgba(${v},${v},${v},0)`);
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Arcane geometric diamond inlay indicating shifting tile
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(10, 10, size - 20, size - 20);
+  ctx.beginPath();
+  ctx.moveTo(size / 2, 16);
+  ctx.lineTo(size - 16, size / 2);
+  ctx.lineTo(size / 2, size - 16);
+  ctx.lineTo(16, size / 2);
+  ctx.closePath();
+  ctx.stroke();
+
+  cache.shifting = finalizeTexture(canvas);
+  return cache.shifting;
+}
+
+export function getStoneBumpTexture(): THREE.CanvasTexture {
+  if (cache.marbleBump) return cache.marbleBump;
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(404);
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 110 + Math.floor(rand() * 45);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  cache.marbleBump = finalizeTexture(canvas, 1, false);
+  return cache.marbleBump;
+}
+
+export function getPowerPointRuneTexture(): THREE.CanvasTexture {
+  if (cache.powerPointRune) return cache.powerPointRune;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Outer glow ring
+  const rg = ctx.createRadialGradient(cx, cy, 42, cx, cy, 118);
+  rg.addColorStop(0, 'rgba(255,255,255,0.0)');
+  rg.addColorStop(0.68, 'rgba(255,255,255,0.12)');
+  rg.addColorStop(0.84, 'rgba(255,255,255,0.85)');
+  rg.addColorStop(0.95, 'rgba(255,255,255,0.18)');
+  rg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 102, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 80, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 8-pointed arcane star
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a1 = (i * Math.PI) / 4;
+    const a2 = ((i + 3) * Math.PI) / 4;
+    ctx.moveTo(cx + Math.cos(a1) * 78, cy + Math.sin(a1) * 78);
+    ctx.lineTo(cx + Math.cos(a2) * 78, cy + Math.sin(a2) * 78);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Rune ticks between rings
+  for (let i = 0; i < 16; i++) {
+    const a = (i * Math.PI) / 8;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 84, cy + Math.sin(a) * 84);
+    ctx.lineTo(cx + Math.cos(a) * 98, cy + Math.sin(a) * 98);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
+
+  cache.powerPointRune = finalizeTexture(canvas);
+  return cache.powerPointRune;
+}
+
+export function getCoordinateLabelTexture(text: string): THREE.CanvasTexture {
+  const existing = cache.labels.get(text);
+  if (existing) return existing;
+
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.font = 'bold 68px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e5be67';
+  ctx.shadowColor = 'rgba(0,0,0,0.8)';
+  ctx.shadowBlur = 8;
+  ctx.fillText(text, size / 2, size / 2 + 2);
+
+  const tex = finalizeTexture(canvas);
+  cache.labels.set(text, tex);
+  return tex;
+}
+
+/**
+ * Single wide strip CanvasTexture holding all 9 coordinate labels (A-I or 1-9).
+ * Replaces 36 separate coordinate meshes & 18 textures with 4 meshes & 2 textures!
+ */
+export function getCoordinateStripTexture(
+  labels: readonly string[],
+  kind: 'cols' | 'rows'
+): THREE.CanvasTexture {
+  if (kind === 'cols' && cache.coordStripCols) return cache.coordStripCols;
+  if (kind === 'rows' && cache.coordStripRows) return cache.coordStripRows;
+
+  const width = 1024;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, width, height);
+
+  ctx.font = 'bold 64px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e5be67';
+  ctx.shadowColor = 'rgba(0,0,0,0.85)';
+  ctx.shadowBlur = 8;
+
+  const step = width / labels.length;
+  labels.forEach((lbl, idx) => {
+    ctx.fillText(lbl, step * (idx + 0.5), height / 2 + 2);
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+
+  if (kind === 'cols') cache.coordStripCols = tex;
+  else cache.coordStripRows = tex;
+  return tex;
+}
+
+export function getArenaFloorTexture(biome: 'light' | 'mid' | 'dark'): THREE.CanvasTexture {
+  if (biome === 'light' && cache.arenaLight) return cache.arenaLight;
+  if (biome === 'mid' && cache.arenaMid) return cache.arenaMid;
+  if (biome === 'dark' && cache.arenaDark) return cache.arenaDark;
+
+  const size = 512;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(biome === 'light' ? 701 : biome === 'mid' ? 702 : 703);
+
+  const baseColor = biome === 'light' ? '#cfc6b6' : biome === 'mid' ? '#484d56' : '#3a3844';
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, size, size);
+
+  // Beveled flagstone grid with mortar grooves & subtle highlight edges
+  const tiles = 8;
+  const step = size / tiles;
+  for (let y = 0; y < tiles; y++) {
+    for (let x = 0; x < tiles; x++) {
+      const shade = (rand() - 0.5) * 20;
+      if (biome === 'light') {
+        ctx.fillStyle = `rgb(${232 + shade}, ${224 + shade}, ${206 + shade})`;
+      } else if (biome === 'mid') {
+        ctx.fillStyle = `rgb(${136 + shade}, ${141 + shade}, ${148 + shade})`;
+      } else {
+        ctx.fillStyle = `rgb(${110 + shade * 0.75}, ${104 + shade * 0.75}, ${120 + shade * 0.8})`;
+      }
+      const px = x * step + 2.5;
+      const py = y * step + 2.5;
+      const w = step - 5;
+      ctx.fillRect(px, py, w, w);
+
+      // Crisp top/left bevel highlight & bottom/right chiseled shadow
+      ctx.strokeStyle =
+        biome === 'light'
+          ? 'rgba(255, 252, 240, 0.42)'
+          : biome === 'mid'
+          ? 'rgba(210, 222, 232, 0.16)'
+          : 'rgba(180, 155, 210, 0.14)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(px, py + w);
+      ctx.lineTo(px, py);
+      ctx.lineTo(px + w, py);
+      ctx.stroke();
+
+      ctx.strokeStyle =
+        biome === 'light' ? 'rgba(130, 112, 82, 0.25)' : 'rgba(10, 8, 16, 0.42)';
+      ctx.beginPath();
+      ctx.moveTo(px + w, py);
+      ctx.lineTo(px + w, py + w);
+      ctx.lineTo(px, py + w);
+      ctx.stroke();
+
+      // Subtle stone ornament inlay on alternating tiles
+      if ((x + y) % 2 === 0) {
+        ctx.strokeStyle =
+          biome === 'light'
+            ? 'rgba(202, 160, 74, 0.24)'
+            : biome === 'mid'
+            ? 'rgba(84, 134, 112, 0.2)'
+            : 'rgba(220, 68, 52, 0.18)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 6, py + 6, w - 12, w - 12);
+      }
+    }
+  }
+
+  // Subtle carved cracks & veins across flagstones
+  for (let c = 0; c < 14; c++) {
+    let cx = rand() * size;
+    let cy = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += (rand() - 0.5) * 44;
+      cy += (rand() - 0.5) * 44;
+      ctx.lineTo(cx, cy);
+    }
+    ctx.strokeStyle =
+      biome === 'light'
+        ? 'rgba(196, 162, 92, 0.22)'
+        : biome === 'mid'
+        ? 'rgba(54, 96, 62, 0.24)'
+        : 'rgba(235, 76, 30, 0.22)';
+    ctx.lineWidth = 0.9 + rand() * 1.2;
+    ctx.stroke();
+  }
+
+  // Dark basalt/slate stone accents for mid & dark, plus biome details
+  for (let i = 0; i < 36; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 10 + rand() * 34;
+    const rg = ctx.createRadialGradient(x, y, 1, x, y, r);
+    if (biome === 'light') {
+      rg.addColorStop(0, 'rgba(212, 175, 92, 0.14)');
+      rg.addColorStop(1, 'rgba(212, 175, 92, 0)');
+    } else if (biome === 'mid') {
+      if (i % 2 === 0) {
+        rg.addColorStop(0, 'rgba(48, 54, 62, 0.30)');
+        rg.addColorStop(1, 'rgba(48, 54, 62, 0)');
+      } else {
+        rg.addColorStop(0, 'rgba(72, 118, 72, 0.22)');
+        rg.addColorStop(1, 'rgba(72, 118, 72, 0)');
+      }
+    } else {
+      if (i % 3 !== 0) {
+        rg.addColorStop(0, 'rgba(36, 30, 46, 0.34)');
+        rg.addColorStop(1, 'rgba(36, 30, 46, 0)');
+      } else {
+        rg.addColorStop(0, 'rgba(220, 72, 34, 0.16)');
+        rg.addColorStop(1, 'rgba(220, 72, 34, 0)');
+      }
+    }
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const tex = finalizeTexture(canvas, 3);
+  if (biome === 'light') cache.arenaLight = tex;
+  else if (biome === 'mid') cache.arenaMid = tex;
+  else cache.arenaDark = tex;
+  return tex;
+}
+
+export function getWaterPoolTexture(): THREE.CanvasTexture {
+  if (cache.waterPool) return cache.waterPool;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+  const rg = ctx.createRadialGradient(cx, cy, 10, cx, cy, 120);
+  rg.addColorStop(0, 'rgba(24, 110, 140, 0.88)');
+  rg.addColorStop(0.65, 'rgba(18, 86, 108, 0.78)');
+  rg.addColorStop(0.9, 'rgba(42, 130, 128, 0.45)');
+  rg.addColorStop(1, 'rgba(18, 86, 108, 0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(140, 230, 250, 0.35)';
+  ctx.lineWidth = 2;
+  for (let r = 26; r <= 98; r += 24) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  cache.waterPool = finalizeTexture(canvas);
+  return cache.waterPool;
+}
+
+export function getArmorMetalBumpTexture(): THREE.CanvasTexture {
+  if (cache.armorBump) return cache.armorBump;
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(801);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  // Fine brushed steel & hammered filigree lines
+  for (let i = 0; i < 120; i++) {
+    const y = rand() * size;
+    const v = 105 + Math.floor(rand() * 45);
+    ctx.strokeStyle = `rgb(${v},${v},${v})`;
+    ctx.lineWidth = 0.8 + rand() * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y + (rand() - 0.5) * 6);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(220,220,220,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(8, 8, size - 16, size - 16);
+
+  cache.armorBump = finalizeTexture(canvas, 2, false);
+  return cache.armorBump;
+}
+
+export function getScaleBumpTexture(): THREE.CanvasTexture {
+  if (cache.scaleBump) return cache.scaleBump;
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  ctx.fillStyle = '#555555';
+  ctx.fillRect(0, 0, size, size);
+
+  // Overlapping reptilian/dragon scales
+  const r = 10;
+  for (let row = 0; row <= size / r + 1; row++) {
+    for (let col = 0; col <= size / (r * 1.6) + 1; col++) {
+      const cx = col * r * 1.6 + (row % 2 === 0 ? 0 : r * 0.8);
+      const cy = row * r;
+      const rg = ctx.createRadialGradient(cx, cy - 2, 1, cx, cy, r);
+      rg.addColorStop(0, '#dcdcdc');
+      rg.addColorStop(0.7, '#909090');
+      rg.addColorStop(1, '#303030');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  cache.scaleBump = finalizeTexture(canvas, 3, false);
+  return cache.scaleBump;
+}
+
+export function getRockCragBumpTexture(): THREE.CanvasTexture {
+  if (cache.rockBump) return cache.rockBump;
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(909);
+  ctx.fillStyle = '#787878';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 95; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rx = 5 + rand() * 18;
+    const v = 50 + Math.floor(rand() * 150);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.42)`;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      ctx.lineTo(x + Math.cos(a) * rx * (0.6 + rand() * 0.6), y + Math.sin(a) * rx * (0.6 + rand() * 0.6));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Deep chiseled cracks
+  ctx.strokeStyle = '#202020';
+  ctx.lineWidth = 1.6;
+  for (let c = 0; c < 10; c++) {
+    let x = rand() * size;
+    let y = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 5; s++) {
+      x += (rand() - 0.5) * 32;
+      y += (rand() - 0.5) * 32;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  cache.rockBump = finalizeTexture(canvas, 2, false);
+  return cache.rockBump;
+}
+
+export function disposeCachedTextures(): void {
+  cache.marble?.dispose();
+  cache.marbleBump?.dispose();
+  cache.obsidian?.dispose();
+  cache.obsidianBump?.dispose();
+  cache.shifting?.dispose();
+  cache.powerPointRune?.dispose();
+  cache.arenaLight?.dispose();
+  cache.arenaMid?.dispose();
+  cache.arenaDark?.dispose();
+  cache.waterPool?.dispose();
+  cache.lavaFissure?.dispose();
+  cache.armorBump?.dispose();
+  cache.scaleBump?.dispose();
+  cache.rockBump?.dispose();
+  cache.coordStripCols?.dispose();
+  cache.coordStripRows?.dispose();
+  cache.labels.forEach((t) => t.dispose());
+  cache.labels.clear();
+  cache.marble = undefined;
+  cache.marbleBump = undefined;
+  cache.obsidian = undefined;
+  cache.obsidianBump = undefined;
+  cache.shifting = undefined;
+  cache.powerPointRune = undefined;
+  cache.arenaLight = undefined;
+  cache.arenaMid = undefined;
+  cache.arenaDark = undefined;
+  cache.waterPool = undefined;
+  cache.lavaFissure = undefined;
+  cache.armorBump = undefined;
+  cache.scaleBump = undefined;
+  cache.rockBump = undefined;
+  cache.coordStripCols = undefined;
+  cache.coordStripRows = undefined;
+}

@@ -1,0 +1,186 @@
+import React, { useEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import * as THREE from 'three';
+import { useArchonStore } from '../../game/store';
+import { virtualCursorRuntime } from '../../game/gamepad';
+import { CameraPreset } from '../../game/types';
+import { boardToWorld } from './BoardTile';
+
+const MIN_DISTANCE = 6.5;
+const MAX_DISTANCE = 21;
+const MIN_POLAR_ANGLE = 0.22;
+const MAX_POLAR_ANGLE = Math.PI / 2.28;
+
+const GP_ORBIT_SPEED_X = 2.15; // rad/s horizontal orbit (Right Stick X)
+const GP_ORBIT_SPEED_Y = 1.45; // rad/s vertical tilt (Right Stick Y)
+const GP_ZOOM_SPEED = 11.5; // units/s zoom (L1 in / L2 out)
+
+const PRESET_POSITIONS: Record<CameraPreset, THREE.Vector3> = {
+  light: new THREE.Vector3(-8.8, 9.8, 8.6),
+  dark: new THREE.Vector3(8.8, 9.8, 8.6),
+  top: new THREE.Vector3(0, 14.5, 4.4),
+};
+
+const BOARD_ORIGIN = new THREE.Vector3(0, 0, 0);
+const COMBAT_CAM_POS = new THREE.Vector3(0, 21.2, 16.0);
+const COMBAT_CAM_TARGET = new THREE.Vector3(0, 0, 1.35);
+
+interface CameraRigProps {
+  shakeRef?: React.MutableRefObject<number>;
+}
+
+export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
+  const { camera } = useThree();
+  const controlsRef = useRef<OrbitControlsImpl>(null);
+
+  const phase = useArchonStore((s) => s.phase);
+  const cameraPreset = useArchonStore((s) => s.cameraPreset);
+  const cameraPresetTrigger = useArchonStore((s) => s.cameraPresetTrigger);
+  const combatSetup = useArchonStore((s) => s.combatSetup);
+  const enterCombatFromTransition = useArchonStore((s) => s.enterCombatFromTransition);
+
+  const isLerpingPreset = useRef(false);
+  const transitionStart = useRef<number | null>(null);
+  const targetVec = useRef(new THREE.Vector3());
+  const offsetVec = useRef(new THREE.Vector3());
+  const sphericalRef = useRef(new THREE.Spherical());
+  const orbitVelX = useRef(0);
+  const orbitVelY = useRef(0);
+  const zoomVel = useRef(0);
+
+  // Trigger smooth camera preset move
+  useEffect(() => {
+    if (phase === 'board' || phase === 'spell_target' || phase === 'menu') {
+      isLerpingPreset.current = true;
+    }
+    if (phase === 'combat' || phase === 'transition' || phase === 'menu') {
+      orbitVelX.current = 0;
+      orbitVelY.current = 0;
+      zoomVel.current = 0;
+    }
+  }, [cameraPreset, cameraPresetTrigger, phase]);
+
+  // Reset transition timer on entering transition phase
+  useEffect(() => {
+    if (phase === 'transition') {
+      transitionStart.current = performance.now();
+    } else {
+      transitionStart.current = null;
+    }
+  }, [phase]);
+
+  // Snap combat camera cleanly when entering combat
+  useEffect(() => {
+    if (phase === 'combat') {
+      camera.position.copy(COMBAT_CAM_POS);
+      camera.lookAt(COMBAT_CAM_TARGET);
+    }
+  }, [phase, camera]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+
+    if (phase === 'menu') {
+      // Majestic slow orbit around the 3D board in main menu
+      const t = state.clock.elapsedTime * 0.14;
+      camera.position.set(Math.cos(t) * 12.2, 9.6, Math.sin(t) * 12.2);
+      camera.lookAt(0, 0, 0);
+      return;
+    }
+
+    if (phase === 'transition' && combatSetup) {
+      const [tx, , tz] = boardToWorld(combatSetup.tile.col, combatSetup.tile.row);
+      const desired = targetVec.current.set(tx, 2.2, tz + 2.4);
+      camera.position.lerp(desired, Math.min(1, dt * 5.2));
+      camera.lookAt(tx, 0.4, tz);
+
+      if (transitionStart.current !== null && performance.now() - transitionStart.current >= 900) {
+        transitionStart.current = null;
+        enterCombatFromTransition();
+      }
+      return;
+    }
+
+    if (phase === 'combat') {
+      const shake = shakeRef ? shakeRef.current : 0;
+      if (shakeRef && shakeRef.current > 0) {
+        shakeRef.current = Math.max(0, shakeRef.current - dt * 2.8);
+      }
+      const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.9 : 0;
+      const sy = shake > 0 ? (Math.random() - 0.5) * shake * 0.6 : 0;
+      camera.position.lerp(
+        targetVec.current.set(COMBAT_CAM_POS.x + sx, COMBAT_CAM_POS.y + sy, COMBAT_CAM_POS.z),
+        Math.min(1, dt * 8)
+      );
+      camera.lookAt(COMBAT_CAM_TARGET);
+      return;
+    }
+
+    // Board / spell_target / gameover with OrbitControls + Gamepad Right-Stick Orbit & L1/L2 Zoom
+    const targetOrbitX = virtualCursorRuntime.cameraOrbitX * GP_ORBIT_SPEED_X;
+    const targetOrbitY = virtualCursorRuntime.cameraOrbitY * GP_ORBIT_SPEED_Y;
+    const targetZoom = virtualCursorRuntime.cameraZoomDelta * GP_ZOOM_SPEED;
+
+    const damp = Math.min(1, dt * 12);
+    orbitVelX.current = THREE.MathUtils.lerp(orbitVelX.current, targetOrbitX, damp);
+    orbitVelY.current = THREE.MathUtils.lerp(orbitVelY.current, targetOrbitY, damp);
+    zoomVel.current = THREE.MathUtils.lerp(zoomVel.current, targetZoom, damp);
+
+    const hasGamepadCamInput =
+      Math.abs(orbitVelX.current) > 0.002 ||
+      Math.abs(orbitVelY.current) > 0.002 ||
+      Math.abs(zoomVel.current) > 0.005;
+
+    if (hasGamepadCamInput && controlsRef.current) {
+      isLerpingPreset.current = false;
+      const controls = controlsRef.current;
+      offsetVec.current.copy(camera.position).sub(controls.target);
+      sphericalRef.current.setFromVector3(offsetVec.current);
+
+      sphericalRef.current.theta -= orbitVelX.current * dt;
+      sphericalRef.current.phi = THREE.MathUtils.clamp(
+        sphericalRef.current.phi + orbitVelY.current * dt,
+        MIN_POLAR_ANGLE,
+        MAX_POLAR_ANGLE
+      );
+      sphericalRef.current.radius = THREE.MathUtils.clamp(
+        sphericalRef.current.radius + zoomVel.current * dt,
+        MIN_DISTANCE,
+        MAX_DISTANCE
+      );
+
+      offsetVec.current.setFromSpherical(sphericalRef.current);
+      camera.position.copy(controls.target).add(offsetVec.current);
+      controls.update();
+    } else if (isLerpingPreset.current && controlsRef.current) {
+      const desired = PRESET_POSITIONS[cameraPreset];
+      camera.position.lerp(desired, Math.min(1, dt * 5.5));
+      controlsRef.current.target.lerp(BOARD_ORIGIN, Math.min(1, dt * 5.5));
+      controlsRef.current.update();
+      if (camera.position.distanceTo(desired) < 0.08) {
+        isLerpingPreset.current = false;
+      }
+    }
+  });
+
+  const controlsEnabled = phase === 'board' || phase === 'spell_target' || phase === 'gameover';
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      enabled={controlsEnabled}
+      enableDamping
+      dampingFactor={0.07}
+      minDistance={MIN_DISTANCE}
+      maxDistance={MAX_DISTANCE}
+      minPolarAngle={MIN_POLAR_ANGLE}
+      maxPolarAngle={MAX_POLAR_ANGLE}
+      enablePan={false}
+      onStart={() => {
+        isLerpingPreset.current = false;
+      }}
+    />
+  );
+};

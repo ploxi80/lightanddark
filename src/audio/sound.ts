@@ -1,0 +1,245 @@
+import { AttackType, Faction, Side } from '../game/types';
+import { TrapKind } from '../game/combatSim';
+
+/**
+ * Pure procedural Web Audio API Synthesizer — zero external audio files required!
+ * Includes authentic Archon retro-inspired high bell (Light ready) & low bell (Dark ready),
+ * spells, projectiles, melee, AoE, traps, crystal shatter, and victory fanfare.
+ */
+export const DEFAULT_SOUND_VOLUME = 0.8;
+
+class SoundManager {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private muted = false;
+  private volume = DEFAULT_SOUND_VOLUME;
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.syncMasterGain();
+  }
+
+  setVolume(volume: number): void {
+    this.volume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : DEFAULT_SOUND_VOLUME;
+    this.syncMasterGain();
+  }
+
+  private syncMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime);
+    }
+  }
+
+  private getContext(): AudioContext | null {
+    if (this.muted || this.volume <= 0.001 || typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
+      this.masterGain.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private playTone(
+    freq: number,
+    duration: number,
+    type: OscillatorType = 'sine',
+    volume = 0.14,
+    endFreq?: number,
+    delay = 0
+  ): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain ?? ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  private playNoise(duration: number, volume = 0.12, filterFreq = 1200, delay = 0): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delay;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(filterFreq, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain ?? ctx.destination);
+    src.start(now);
+  }
+
+  /**
+   * Classic Archon bell chime when a fighter's attack cooldown finishes:
+   * - Light: crisp high crystalline chime
+   * - Dark: deep resonant bronze chime
+   * - Elemental: mid arcane chime
+   */
+  playAttackReady(side: Side): void {
+    if (side === 'light') {
+      this.playTone(1046.5, 0.28, 'sine', 0.11); // C6
+      this.playTone(2093.0, 0.22, 'triangle', 0.055); // C7 harmonic
+    } else if (side === 'dark') {
+      this.playTone(261.63, 0.34, 'triangle', 0.14); // C4 deep bell
+      this.playTone(392.0, 0.26, 'sine', 0.075); // G4 overtone
+    } else {
+      this.playTone(587.33, 0.26, 'sine', 0.1); // D5
+      this.playTone(880.0, 0.2, 'triangle', 0.05);
+    }
+  }
+
+  playSelect(): void {
+    this.playTone(520, 0.07, 'triangle', 0.08, 660);
+  }
+
+  playMove(isTeleport = false): void {
+    if (isTeleport) {
+      this.playTone(280, 0.32, 'sine', 0.13, 1180);
+      this.playTone(560, 0.28, 'triangle', 0.08, 1620, 0.05);
+      return;
+    }
+    this.playTone(240, 0.12, 'triangle', 0.1, 340);
+  }
+
+  playSpellCast(kind: 'generic' | 'heal' | 'imprison' | 'shift' = 'generic'): void {
+    if (kind === 'heal') {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+        this.playTone(f, 0.32, 'sine', 0.1, undefined, i * 0.07)
+      );
+      return;
+    }
+    if (kind === 'imprison') {
+      this.playTone(440, 0.4, 'sawtooth', 0.09, 150);
+      this.playTone(880, 0.35, 'square', 0.05, 220, 0.04);
+      return;
+    }
+    if (kind === 'shift') {
+      this.playTone(320, 0.45, 'sine', 0.12, 640);
+      this.playTone(640, 0.45, 'sine', 0.09, 240, 0.12);
+      return;
+    }
+    [392, 493.88, 587.33, 783.99].forEach((f, i) =>
+      this.playTone(f, 0.28, 'triangle', 0.1, undefined, i * 0.055)
+    );
+  }
+
+  playCombatStart(): void {
+    this.playTone(196, 0.22, 'sawtooth', 0.11);
+    this.playTone(261.63, 0.22, 'sawtooth', 0.11, undefined, 0.14);
+    this.playTone(392, 0.42, 'sawtooth', 0.13, undefined, 0.28);
+  }
+
+  playCountdownTick(isGo: boolean): void {
+    if (isGo) {
+      this.playTone(783.99, 0.24, 'triangle', 0.15);
+      this.playTone(1046.5, 0.36, 'sine', 0.14, undefined, 0.05);
+      return;
+    }
+    this.playTone(523.25, 0.14, 'triangle', 0.12);
+    this.playTone(1046.5, 0.1, 'sine', 0.05);
+  }
+
+  playFire(attackType: AttackType, side: Side): void {
+    if (attackType === 'melee') {
+      this.playNoise(0.12, 0.12, 1800);
+      this.playTone(340, 0.11, 'sawtooth', 0.09, 130);
+      return;
+    }
+    if (attackType === 'aoe_phoenix') {
+      this.playNoise(0.42, 0.18, 520);
+      this.playTone(180, 0.4, 'sawtooth', 0.12, 65);
+      return;
+    }
+    if (attackType === 'aoe_banshee') {
+      this.playTone(880, 0.48, 'sawtooth', 0.11, 420);
+      this.playTone(1320, 0.42, 'sine', 0.08, 610, 0.03);
+      return;
+    }
+    const base = side === 'light' ? 680 : side === 'dark' ? 460 : 560;
+    this.playTone(base, 0.16, 'triangle', 0.11, base * 0.45);
+  }
+
+  playHit(damage: number): void {
+    const heavy = damage >= 8;
+    this.playNoise(heavy ? 0.18 : 0.1, heavy ? 0.16 : 0.1, heavy ? 600 : 1200);
+    this.playTone(heavy ? 140 : 210, heavy ? 0.18 : 0.11, 'square', 0.1, 55);
+  }
+
+  playTrapTrigger(kind: TrapKind): void {
+    if (kind === 'lava') {
+      this.playNoise(0.35, 0.14, 420);
+      this.playTone(120, 0.3, 'sawtooth', 0.09, 65);
+    } else if (kind === 'spikes') {
+      this.playTone(1450, 0.12, 'square', 0.09, 520);
+      this.playNoise(0.09, 0.11, 2800);
+    }
+  }
+
+  playCrystalCrack(): void {
+    this.playTone(1760, 0.12, 'triangle', 0.1, 980);
+  }
+
+  playCrystalShatter(): void {
+    this.playNoise(0.26, 0.15, 3200);
+    [2200, 1850, 1480, 1120].forEach((f, i) =>
+      this.playTone(f, 0.16, 'sine', 0.08, f * 0.6, i * 0.035)
+    );
+  }
+
+  playVictory(winner: Faction | 'tie'): void {
+    if (winner === 'tie') {
+      [392, 349.23, 329.63].forEach((f, i) =>
+        this.playTone(f, 0.38, 'triangle', 0.12, undefined, i * 0.2)
+      );
+      return;
+    }
+    const notes =
+      winner === 'light'
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : [220, 261.63, 311.13, 440];
+    notes.forEach((f, i) =>
+      this.playTone(f, 0.42, 'triangle', 0.14, undefined, i * 0.16)
+    );
+  }
+}
+
+export const soundManager = new SoundManager();

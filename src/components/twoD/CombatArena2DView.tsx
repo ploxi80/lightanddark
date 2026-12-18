@@ -1,0 +1,1060 @@
+import React, { useEffect, useRef } from 'react';
+import { useArchonStore } from '../../game/store';
+import {
+  ARENA_HALF_SIZE,
+  CombatEvent,
+  CombatState,
+  createCombatState,
+  ProjectileState,
+  stepCombatSimulation,
+} from '../../game/combatSim';
+import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
+import { Faction } from '../../game/types';
+import { soundManager } from '../../audio/sound';
+import { CombatAiFn, CombatHudSnapshot } from '../three/CombatArenaScene';
+import { drawUnitToken2D } from './unitArt2D';
+
+interface CombatArena2DViewProps {
+  onHudUpdate: (snapshot: CombatHudSnapshot) => void;
+  onCombatEvents?: (events: CombatEvent[]) => void;
+  aiController?: CombatAiFn;
+  pausedExternal?: boolean;
+}
+
+const WORLD_SPAN = ARENA_HALF_SIZE * 2; // 18.4
+const FRAME_PADDING_WORLD = 2.0; // extra world units around arena for outer walls, towers & moat
+const TOTAL_WORLD_SPAN = WORLD_SPAN + FRAME_PADDING_WORLD * 2; // 22.4
+
+function defaultFallbackAi(
+  state: CombatState,
+  role: 'attacker' | 'defender'
+): CombatControlInput {
+  const self = role === 'attacker' ? state.attacker : state.defender;
+  const opp = role === 'attacker' ? state.defender : state.attacker;
+  const dx = opp.x - self.x;
+  const dz = opp.z - self.z;
+  const dist = Math.max(0.01, Math.hypot(dx, dz));
+  const nx = dx / dist;
+  const nz = dz / dist;
+  const desiredDist = self.attackType === 'melee' ? 1.2 : 5.5;
+  return {
+    moveX: dist > desiredDist ? nx : -nx * 0.4,
+    moveZ: dist > desiredDist ? nz : -nz * 0.4,
+    aimX: nx,
+    aimZ: nz,
+    fire: dist < (self.attackType === 'melee' ? 2.1 : 12),
+  };
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Renders the static biome floor, beveled flagstones, center medallion, spawn runes,
+ * fortified perimeter walls, buttresses, North archway, and tower pedestals onto an offscreen canvas.
+ */
+function buildStaticArenaBackdrop(
+  sizePx: number,
+  biome: 'light' | 'mid' | 'dark'
+): HTMLCanvasElement {
+  const off = document.createElement('canvas');
+  off.width = sizePx;
+  off.height = sizePx;
+  const ctx = off.getContext('2d');
+  if (!ctx) return off;
+
+  const scale = sizePx / TOTAL_WORLD_SPAN;
+  const cx = sizePx / 2;
+  const cy = sizePx / 2;
+  const toX = (wx: number) => cx + wx * scale;
+  const toY = (wz: number) => cy + wz * scale;
+
+  // 1. Outer Moat / Courtyard
+  ctx.fillStyle =
+    biome === 'light' ? '#cfc2a8' : biome === 'mid' ? '#18202b' : '#4a1106';
+  ctx.fillRect(0, 0, sizePx, sizePx);
+
+  if (biome === 'dark') {
+    const magma = ctx.createRadialGradient(cx, cy, sizePx * 0.32, cx, cy, sizePx * 0.56);
+    magma.addColorStop(0, '#9a2008');
+    magma.addColorStop(0.6, '#5c1205');
+    magma.addColorStop(1, '#260703');
+    ctx.fillStyle = magma;
+    ctx.fillRect(0, 0, sizePx, sizePx);
+  }
+
+  // 2. Playable Arena Floor + Beveled Flagstones
+  const floorLeft = toX(-ARENA_HALF_SIZE);
+  const floorTop = toY(-ARENA_HALF_SIZE);
+  const floorPx = WORLD_SPAN * scale;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(floorLeft, floorTop, floorPx, floorPx);
+  ctx.clip();
+
+  ctx.fillStyle =
+    biome === 'light' ? '#cfc4b2' : biome === 'mid' ? '#404650' : '#2e2738';
+  ctx.fillRect(floorLeft, floorTop, floorPx, floorPx);
+
+  const rand = seededRand(biome === 'light' ? 701 : biome === 'mid' ? 702 : 703);
+  const gridN = 12;
+  const cell = floorPx / gridN;
+  for (let row = 0; row < gridN; row++) {
+    for (let col = 0; col < gridN; col++) {
+      const shade = (rand() - 0.5) * 18;
+      if (biome === 'light') {
+        ctx.fillStyle = `rgb(${232 + shade}, ${223 + shade}, ${204 + shade})`;
+      } else if (biome === 'mid') {
+        ctx.fillStyle = `rgb(${112 + shade}, ${118 + shade}, ${126 + shade})`;
+      } else {
+        ctx.fillStyle = `rgb(${76 + shade * 0.7}, ${68 + shade * 0.7}, ${88 + shade * 0.8})`;
+      }
+      const x = floorLeft + col * cell + 1.5;
+      const y = floorTop + row * cell + 1.5;
+      const w = cell - 3;
+      ctx.fillRect(x, y, w, w);
+
+      // Subtle bevel edge
+      ctx.strokeStyle =
+        biome === 'light'
+          ? 'rgba(255,252,240,0.45)'
+          : biome === 'mid'
+          ? 'rgba(210,225,240,0.14)'
+          : 'rgba(180,150,215,0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y + w);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x + w, y);
+      ctx.stroke();
+
+      if ((row + col) % 2 === 0) {
+        ctx.strokeStyle =
+          biome === 'light'
+            ? 'rgba(202, 160, 74, 0.22)'
+            : biome === 'mid'
+            ? 'rgba(72, 128, 102, 0.2)'
+            : 'rgba(220, 68, 52, 0.16)';
+        ctx.strokeRect(x + 4, y + 4, w - 8, w - 8);
+      }
+    }
+  }
+
+  // Engraved Center Battle Medallion
+  const medColor =
+    biome === 'light'
+      ? 'rgba(202, 152, 54, 0.38)'
+      : biome === 'mid'
+      ? 'rgba(125, 211, 252, 0.3)'
+      : 'rgba(244, 63, 94, 0.34)';
+  ctx.strokeStyle = medColor;
+  ctx.lineWidth = Math.max(1.5, scale * 0.08);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2.35 * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = Math.max(1, scale * 0.05);
+  ctx.beginPath();
+  ctx.arc(cx, cy, 1.8 * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  // 8-point center arcane star
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a1 = (i * Math.PI) / 4;
+    const a2 = ((i + 3) * Math.PI) / 4;
+    ctx.moveTo(cx + Math.cos(a1) * 1.75 * scale, cy + Math.sin(a1) * 1.75 * scale);
+    ctx.lineTo(cx + Math.cos(a2) * 1.75 * scale, cy + Math.sin(a2) * 1.75 * scale);
+  }
+  ctx.stroke();
+
+  // Subtle Light & Dark Spawn Runes at (-6.2, 0) and (+6.2, 0)
+  const drawSpawnRune = (wx: number, color: string) => {
+    const sx = toX(wx);
+    const sy = toY(0);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.2, scale * 0.06);
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.15 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx, sy, 0.82 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  drawSpawnRune(-6.2, 'rgba(251, 191, 36, 0.38)');
+  drawSpawnRune(6.2, 'rgba(244, 63, 94, 0.38)');
+
+  // Inner ambient wall vignette shadow
+  const vig = ctx.createRadialGradient(cx, cy, floorPx * 0.34, cx, cy, floorPx * 0.72);
+  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(floorLeft, floorTop, floorPx, floorPx);
+  ctx.restore();
+
+  // 3. Fortified Perimeter Walls, Buttresses, Metal Coping & North Archway
+  const wallColor = biome === 'light' ? '#dfd5c3' : biome === 'mid' ? '#5c6470' : '#3a2e46';
+  const accentColor = biome === 'light' ? '#bfa986' : biome === 'mid' ? '#3d4748' : '#21172a';
+  const trimColor = biome === 'light' ? '#e5b246' : biome === 'mid' ? '#968466' : '#c81e3a';
+  const runeGlow = biome === 'light' ? '#fde047' : biome === 'mid' ? '#38bdf8' : '#ff5500';
+
+  const wallThick = 0.85 * scale;
+  const outerLeft = floorLeft - wallThick;
+  const outerTop = floorTop - wallThick;
+  const outerSpan = floorPx + wallThick * 2;
+
+  // Main fortified wall band
+  ctx.strokeStyle = wallColor;
+  ctx.lineWidth = wallThick;
+  ctx.strokeRect(
+    floorLeft - wallThick / 2,
+    floorTop - wallThick / 2,
+    floorPx + wallThick,
+    floorPx + wallThick
+  );
+
+  // Inner bevel trim & glowing wall rune vein
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = Math.max(2, scale * 0.16);
+  ctx.strokeRect(floorLeft, floorTop, floorPx, floorPx);
+
+  ctx.strokeStyle = trimColor;
+  ctx.lineWidth = Math.max(2, scale * 0.12);
+  ctx.strokeRect(outerLeft, outerTop, outerSpan, outerSpan);
+
+  ctx.strokeStyle = runeGlow;
+  ctx.lineWidth = Math.max(1.2, scale * 0.06);
+  ctx.globalAlpha = 0.75;
+  ctx.strokeRect(
+    floorLeft - wallThick * 0.22,
+    floorTop - wallThick * 0.22,
+    floorPx + wallThick * 0.44,
+    floorPx + wallThick * 0.44
+  );
+  ctx.globalAlpha = 1;
+
+  // Wall Buttress Pilasters along all 4 sides
+  const buttresses = [-6.8, -3.5, 3.5, 6.8];
+  const bw = 0.9 * scale;
+  const bd = 1.15 * scale;
+  for (const b of buttresses) {
+    const bx = toX(b);
+    const by = toY(b);
+    ctx.fillStyle = wallColor;
+    ctx.strokeStyle = trimColor;
+    ctx.lineWidth = 1.4;
+    // North & South
+    ctx.fillRect(bx - bw / 2, outerTop - bd * 0.18, bw, bd);
+    ctx.strokeRect(bx - bw / 2, outerTop - bd * 0.18, bw, bd);
+    ctx.fillRect(bx - bw / 2, floorTop + floorPx - bd * 0.06, bw, bd * 0.88);
+    ctx.strokeRect(bx - bw / 2, floorTop + floorPx - bd * 0.06, bw, bd * 0.88);
+    // West & East
+    ctx.fillRect(outerLeft - bd * 0.18, by - bw / 2, bd, bw);
+    ctx.strokeRect(outerLeft - bd * 0.18, by - bw / 2, bd, bw);
+    ctx.fillRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
+    ctx.strokeRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
+  }
+
+  // Monumental North Archway Gate Header
+  const gateW = 4.6 * scale;
+  const gateH = 1.25 * scale;
+  ctx.fillStyle = accentColor;
+  ctx.strokeStyle = trimColor;
+  ctx.lineWidth = 2;
+  ctx.fillRect(cx - gateW / 2, outerTop - gateH * 0.35, gateW, gateH);
+  ctx.strokeRect(cx - gateW / 2, outerTop - gateH * 0.35, gateW, gateH);
+  // Glowing archway keystone diamond
+  ctx.fillStyle = runeGlow;
+  ctx.beginPath();
+  ctx.moveTo(cx, outerTop - gateH * 0.12);
+  ctx.lineTo(cx + 0.35 * scale, outerTop + gateH * 0.25);
+  ctx.lineTo(cx, outerTop + gateH * 0.62);
+  ctx.lineTo(cx - 0.35 * scale, outerTop + gateH * 0.25);
+  ctx.closePath();
+  ctx.fill();
+
+  // 8 Ornate Perimeter Corner & Mid-Wall Tower Pedestals
+  const towerCoords: Array<[number, number, boolean]> = [
+    [-9.75, -9.75, true],
+    [9.75, -9.75, true],
+    [-9.75, 9.75, true],
+    [9.75, 9.75, true],
+    [-9.75, 0, false],
+    [9.75, 0, false],
+    [0, 9.75, false],
+  ];
+  for (const [tx, tz, isCorner] of towerCoords) {
+    const px = toX(tx);
+    const py = toY(tz);
+    const tr = (isCorner ? 0.72 : 0.56) * scale;
+    ctx.fillStyle = accentColor;
+    ctx.strokeStyle = trimColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, tr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = wallColor;
+    ctx.beginPath();
+    ctx.arc(px, py, tr * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return off;
+}
+
+function drawProjectile2D(
+  ctx: CanvasRenderingContext2D,
+  p: ProjectileState,
+  px: number,
+  py: number,
+  scale: number,
+  t: number
+): void {
+  const angle = Math.atan2(p.vz, p.vx);
+  const r = Math.max(4, p.radius * scale);
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(angle);
+
+  switch (p.visualKind) {
+    case 'arrow':
+    case 'magic_spear':
+    case 'tail_quills': {
+      const len = p.visualKind === 'magic_spear' ? r * 3.4 : r * 2.7;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = Math.max(2, r * 0.35);
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.55, 0);
+      ctx.lineTo(len * 0.45, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(len * 0.7, 0);
+      ctx.lineTo(len * 0.25, -r * 0.48);
+      ctx.lineTo(len * 0.25, r * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'boulder_light':
+    case 'boulder_dark':
+    case 'elem_earth': {
+      ctx.rotate(t * 7);
+      ctx.fillStyle = p.visualKind === 'boulder_dark' ? '#64748b' : '#d6cfc2';
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        const rad = r * (i % 2 === 0 ? 1.12 : 0.85);
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+
+    case 'lightning_bolt': {
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = Math.max(3, r * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.8, 0);
+      ctx.lineTo(-r * 0.6, -r * 0.6);
+      ctx.lineTo(r * 0.3, r * 0.55);
+      ctx.lineTo(r * 1.8, 0);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      break;
+    }
+
+    case 'whirlwind':
+    case 'elem_air': {
+      ctx.rotate(t * 12);
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = Math.max(2, r * 0.32);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.15, 0, Math.PI * 1.4);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.65, Math.PI * 0.5, Math.PI * 1.9);
+      ctx.stroke();
+      break;
+    }
+
+    case 'eye_beam': {
+      const grad = ctx.createLinearGradient(-r * 2.2, 0, r * 2.0, 0);
+      grad.addColorStop(0, 'rgba(244, 63, 94, 0)');
+      grad.addColorStop(0.6, p.color);
+      grad.addColorStop(1, '#ffffff');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(3.5, r * 0.65);
+      ctx.beginPath();
+      ctx.moveTo(-r * 2.2, 0);
+      ctx.lineTo(r * 2.0, 0);
+      ctx.stroke();
+      break;
+    }
+
+    default: {
+      // Fireball, fiery breath, energy bolt, elem_fire, elem_water
+      const glow = ctx.createRadialGradient(0, 0, r * 0.15, 0, 0, r * 1.85);
+      glow.addColorStop(0, '#ffffff');
+      glow.addColorStop(0.4, p.color);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.85, 0, Math.PI * 2);
+      ctx.fill();
+      // Trailing flame tail
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(-r * 2.1, 0);
+      ctx.lineTo(-r * 0.2, -r * 0.65);
+      ctx.lineTo(-r * 0.2, r * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
+  onHudUpdate,
+  onCombatEvents,
+  aiController,
+  pausedExternal = false,
+}) => {
+  const combatSetup = useArchonStore((s) => s.combatSetup)!;
+  const arenaMode = useArchonStore((s) => s.arenaMode);
+  const gameMode = useArchonStore((s) => s.gameMode);
+  const difficulty = useArchonStore((s) => s.difficulty);
+  const resolveCombat = useArchonStore((s) => s.resolveCombat);
+  const isFactionAi = useArchonStore((s) => s.isFactionAi);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const combatRef = useRef<CombatState>(createCombatState(combatSetup, arenaMode));
+  const pausedRef = useRef(pausedExternal);
+  pausedRef.current = pausedExternal;
+
+  const biome: 'light' | 'mid' | 'dark' =
+    combatSetup.tileLuminance <= 1 ? 'light' : combatSetup.tileLuminance <= 3 ? 'mid' : 'dark';
+
+  useEffect(() => {
+    const keys = new Set<string>();
+    let mouseFire = false;
+    let mouseClientX = window.innerWidth / 2;
+    let mouseClientY = window.innerHeight / 2;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      keys.add(e.code);
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 0) mouseFire = true;
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) mouseFire = false;
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      mouseClientX = e.clientX;
+      mouseClientY = e.clientY;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+
+    let cachedBackdrop: HTMLCanvasElement | null = null;
+    let cachedBackdropSize = 0;
+
+    let countdown = 3.0;
+    let lastCountdownStep = 4;
+    let fightBannerTimer = 0;
+    let hudTimer = 0;
+    let finishTimestamp: number | null = null;
+    let resolved = false;
+    let shake = 0;
+    let lastNow = performance.now();
+    let rafId = 0;
+
+    const readHumanInput = (
+      faction: Faction,
+      fighterX: number,
+      fighterZ: number,
+      canvas: HTMLCanvasElement
+    ): CombatControlInput => {
+      const isTwoPlayer = gameMode === '2p_local';
+      const isPlayer2 = isTwoPlayer && faction === 'dark';
+
+      let moveX = 0;
+      let moveZ = 0;
+      let fire = false;
+      let aimX: number | undefined;
+      let aimZ: number | undefined;
+
+      if (!isPlayer2) {
+        if (keys.has('KeyA') || (!isTwoPlayer && keys.has('ArrowLeft'))) moveX -= 1;
+        if (keys.has('KeyD') || (!isTwoPlayer && keys.has('ArrowRight'))) moveX += 1;
+        if (keys.has('KeyW') || (!isTwoPlayer && keys.has('ArrowUp'))) moveZ -= 1;
+        if (keys.has('KeyS') || (!isTwoPlayer && keys.has('ArrowDown'))) moveZ += 1;
+        fire = keys.has('Space') || keys.has('KeyF') || (!isTwoPlayer && mouseFire);
+
+        if (!isTwoPlayer && mouseFire) {
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const normX = (mouseClientX - rect.left) / rect.width - 0.5;
+            const normZ = (mouseClientY - rect.top) / rect.height - 0.5;
+            aimX = normX * TOTAL_WORLD_SPAN - fighterX;
+            aimZ = normZ * TOTAL_WORLD_SPAN - fighterZ;
+          }
+        }
+      } else {
+        if (keys.has('ArrowLeft')) moveX -= 1;
+        if (keys.has('ArrowRight')) moveX += 1;
+        if (keys.has('ArrowUp')) moveZ -= 1;
+        if (keys.has('ArrowDown')) moveZ += 1;
+        fire = keys.has('Enter') || keys.has('KeyM') || keys.has('Numpad0');
+      }
+
+      const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
+      const gp = pollGamepadCombatInput(gpSlot);
+      if (gp) {
+        if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
+          moveX = gp.moveX;
+          moveZ = gp.moveZ;
+        }
+        if (gp.aimX !== undefined && gp.aimZ !== undefined) {
+          aimX = gp.aimX;
+          aimZ = gp.aimZ;
+        }
+        if (gp.fire) fire = true;
+      }
+
+      return { moveX, moveZ, aimX, aimZ, fire };
+    };
+
+    const renderFrame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
+      const tSec = now / 1000;
+
+      const sim = combatRef.current;
+      sim.paused = pausedRef.current;
+
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+
+      let forceHudPush = false;
+
+      if (!sim.finished && !sim.paused) {
+        if (countdown > 0) {
+          const step = Math.ceil(countdown);
+          if (step !== lastCountdownStep) {
+            lastCountdownStep = step;
+            soundManager.playCountdownTick(false);
+            forceHudPush = true;
+          }
+          countdown = Math.max(0, countdown - dt);
+          if (countdown === 0) {
+            lastCountdownStep = 0;
+            fightBannerTimer = 0.65;
+            soundManager.playCountdownTick(true);
+            forceHudPush = true;
+          }
+        } else {
+          if (fightBannerTimer > 0) {
+            fightBannerTimer = Math.max(0, fightBannerTimer - dt);
+            if (fightBannerTimer === 0) forceHudPush = true;
+          }
+
+          const aiFn = aiController ?? defaultFallbackAi;
+          const attInput = isFactionAi(sim.attacker.originalFaction)
+            ? aiFn(sim, 'attacker', difficulty)
+            : readHumanInput(sim.attacker.originalFaction, sim.attacker.x, sim.attacker.z, canvas);
+          const defInput = isFactionAi(sim.defender.originalFaction)
+            ? aiFn(sim, 'defender', difficulty)
+            : readHumanInput(sim.defender.originalFaction, sim.defender.x, sim.defender.z, canvas);
+
+          stepCombatSimulation(sim, attInput, defInput, dt);
+
+          if (sim.shakeIntensity > 0) {
+            shake = Math.max(shake, sim.shakeIntensity);
+            sim.shakeIntensity = 0;
+          }
+
+          if (sim.events.length > 0) {
+            onCombatEvents?.([...sim.events]);
+            sim.events.length = 0;
+          }
+        }
+      }
+
+      if (shake > 0) {
+        shake = Math.max(0, shake - dt * 2.8);
+      }
+
+      // Push HUD snapshot at ~16 Hz
+      hudTimer += dt;
+      if (forceHudPush || hudTimer >= 0.06 || sim.finished) {
+        hudTimer = 0;
+        const a = sim.attacker;
+        const d = sim.defender;
+        onHudUpdate({
+          attackerHp: a.hp,
+          attackerMaxHp: a.maxHp,
+          attackerCooldownRatio: Math.max(0, Math.min(1, a.cooldown / a.cooldownDuration)),
+          attackerInvulnerable: a.invulnerableTimer > 0,
+          defenderHp: d.hp,
+          defenderMaxHp: d.maxHp,
+          defenderCooldownRatio: Math.max(0, Math.min(1, d.cooldown / d.cooldownDuration)),
+          defenderInvulnerable: d.invulnerableTimer > 0,
+          elapsed: sim.elapsed,
+          paused: sim.paused,
+          outcome: sim.outcome,
+          countdownRemaining: countdown,
+          showFightBanner: fightBannerTimer > 0,
+        });
+      }
+
+      if (sim.finished && sim.outcome && !resolved) {
+        if (finishTimestamp === null) {
+          finishTimestamp = performance.now();
+        } else if (performance.now() - finishTimestamp >= 1500) {
+          resolved = true;
+          resolveCombat(sim.outcome);
+        }
+      }
+
+      // --- Render High-DPI 2D Fantasy Arena ---
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssSize = Math.max(
+        260,
+        Math.min(window.innerWidth - 36, window.innerHeight - 196, 760)
+      );
+      const pixelSize = Math.round(cssSize * dpr);
+      if (canvas.width !== pixelSize || canvas.height !== pixelSize) {
+        canvas.width = pixelSize;
+        canvas.height = pixelSize;
+        canvas.style.width = `${cssSize}px`;
+        canvas.style.height = `${cssSize}px`;
+      }
+
+      if (!cachedBackdrop || cachedBackdropSize !== pixelSize) {
+        cachedBackdrop = buildStaticArenaBackdrop(pixelSize, biome);
+        cachedBackdropSize = pixelSize;
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const scale = pixelSize / TOTAL_WORLD_SPAN;
+        const cx = pixelSize / 2;
+        const cy = pixelSize / 2;
+        const toX = (wx: number) => cx + wx * scale;
+        const toY = (wz: number) => cy + wz * scale;
+
+        ctx.save();
+        if (shake > 0) {
+          const mag = shake * scale * 0.45;
+          ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+        }
+
+        // 1. Static Biome Backdrop (Walls, Buttresses, North Archway, Flagstone Floor)
+        ctx.drawImage(cachedBackdrop, 0, 0);
+
+        // 2. Flickering Brazier Halos on Perimeter Towers
+        const brazierGlow =
+          biome === 'light'
+            ? 'rgba(254, 240, 138, 0.72)'
+            : biome === 'mid'
+            ? 'rgba(56, 189, 248, 0.65)'
+            : 'rgba(255, 85, 0, 0.85)';
+        const towers: Array<[number, number]> = [
+          [-9.75, -9.75],
+          [9.75, -9.75],
+          [-9.75, 9.75],
+          [9.75, 9.75],
+          [-9.75, 0],
+          [9.75, 0],
+          [0, 9.75],
+        ];
+        towers.forEach(([tx, tz], i) => {
+          const px = toX(tx);
+          const py = toY(tz);
+          const pulse = 1 + Math.sin(tSec * 6.5 + i * 1.4) * 0.14;
+          const gr = 0.78 * scale * pulse;
+          const grad = ctx.createRadialGradient(px, py, 0, px, py, gr);
+          grad.addColorStop(0, '#ffffff');
+          grad.addColorStop(0.32, brazierGlow);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(px, py, gr, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // 3. Floor Traps (Water, Spikes, Lava)
+        for (const trap of sim.traps) {
+          const tx = toX(trap.x);
+          const ty = toY(trap.z);
+          const tr = trap.radius * scale;
+
+          if (trap.kind === 'water') {
+            const wg = ctx.createRadialGradient(tx, ty, tr * 0.1, tx, ty, tr);
+            wg.addColorStop(0, 'rgba(14, 116, 144, 0.82)');
+            wg.addColorStop(0.7, 'rgba(21, 94, 117, 0.68)');
+            wg.addColorStop(1, 'rgba(14, 116, 144, 0)');
+            ctx.fillStyle = wg;
+            ctx.beginPath();
+            ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
+            ctx.lineWidth = Math.max(1.2, scale * 0.045);
+            const ripple = ((tSec * 0.45) % 1) * tr * 0.75;
+            ctx.beginPath();
+            ctx.arc(tx, ty, Math.max(4, ripple), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(tx, ty, Math.max(4, ((ripple + tr * 0.38) % (tr * 0.75))), 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (trap.kind === 'spikes') {
+            // Metallic octagonal grate
+            ctx.fillStyle =
+              trap.state === 'telegraph'
+                ? `rgba(245, 158, 11, ${0.4 + Math.sin(tSec * 22) * 0.25})`
+                : trap.state === 'active'
+                ? 'rgba(220, 38, 38, 0.35)'
+                : 'rgba(51, 65, 85, 0.72)';
+            ctx.strokeStyle =
+              trap.state === 'telegraph' ? '#fbbf24' : trap.state === 'active' ? '#f87171' : '#94a3b8';
+            ctx.lineWidth = Math.max(1.6, scale * 0.06);
+            ctx.beginPath();
+            for (let i = 0; i < 8; i++) {
+              const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+              const sx = tx + Math.cos(a) * tr * 0.92;
+              const sy = ty + Math.sin(a) * tr * 0.92;
+              if (i === 0) ctx.moveTo(sx, sy);
+              else ctx.lineTo(sx, sy);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // 5 steel spikes when active or telegraphing
+            const spikeScale =
+              trap.state === 'active' ? 1 : trap.state === 'telegraph' ? 0.38 : 0.16;
+            const offsets: Array<[number, number]> = [
+              [0, 0],
+              [-0.45, -0.4],
+              [0.45, -0.4],
+              [-0.45, 0.4],
+              [0.45, 0.4],
+            ];
+            for (const [ox, oz] of offsets) {
+              const sx = tx + ox * tr;
+              const sy = ty + oz * tr;
+              const sr = tr * 0.22 * spikeScale;
+              ctx.fillStyle = trap.state === 'active' ? '#f8fafc' : '#cbd5e1';
+              ctx.beginPath();
+              ctx.arc(sx, sy, Math.max(2, sr), 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (trap.kind === 'lava') {
+            // Volcanic dark rim
+            ctx.fillStyle = '#1f1210';
+            ctx.beginPath();
+            ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+            ctx.fill();
+
+            const coreGrad = ctx.createRadialGradient(tx, ty, tr * 0.08, tx, ty, tr * 0.85);
+            if (trap.state === 'active') {
+              coreGrad.addColorStop(0, '#fef08a');
+              coreGrad.addColorStop(0.5, '#ff5500');
+              coreGrad.addColorStop(1, 'rgba(220, 38, 38, 0.2)');
+            } else if (trap.state === 'telegraph') {
+              const alpha = 0.55 + Math.sin(tSec * 22) * 0.35;
+              coreGrad.addColorStop(0, `rgba(253, 224, 71, ${alpha})`);
+              coreGrad.addColorStop(0.65, `rgba(249, 115, 22, ${alpha * 0.85})`);
+              coreGrad.addColorStop(1, 'rgba(127, 29, 29, 0.15)');
+            } else {
+              coreGrad.addColorStop(0, '#7c2d12');
+              coreGrad.addColorStop(1, '#29120c');
+            }
+            ctx.fillStyle = coreGrad;
+            ctx.beginPath();
+            ctx.arc(tx, ty, tr * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (trap.state === 'active') {
+              const flare = tr * (1.02 + Math.sin(tSec * 26) * 0.12);
+              ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+              ctx.lineWidth = Math.max(2, scale * 0.08);
+              ctx.beginPath();
+              ctx.arc(tx, ty, flare * 0.72, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // 4. Phasing Monolith Barriers
+        const runeColor =
+          biome === 'light' ? '#38bdf8' : biome === 'mid' ? '#a855f7' : '#f43f5e';
+        const monoStone =
+          biome === 'light' ? '#dfd5c3' : biome === 'mid' ? '#64748b' : '#2f203d';
+
+        for (const b of sim.barriers) {
+          const bx = toX(b.x);
+          const by = toY(b.z);
+          const br = b.radius * scale;
+
+          // Floor socket hexagon
+          ctx.strokeStyle = runeColor;
+          ctx.globalAlpha = b.state === 'sunken' ? 0.32 : 0.75;
+          ctx.lineWidth = Math.max(1.5, scale * 0.06);
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2;
+            const hx = bx + Math.cos(a) * br * 1.04;
+            const hy = by + Math.sin(a) * br * 1.04;
+            if (i === 0) ctx.moveTo(hx, hy);
+            else ctx.lineTo(hx, hy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+
+          if (b.state !== 'sunken') {
+            ctx.globalAlpha =
+              b.state === 'solid' ? 1 : 0.44 + Math.sin(tSec * 10 + b.id) * 0.16;
+            // Shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+            ctx.beginPath();
+            ctx.arc(bx + scale * 0.1, by + scale * 0.14, br * 0.94, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Hexagonal stone monolith body
+            ctx.fillStyle = monoStone;
+            ctx.strokeStyle = runeColor;
+            ctx.lineWidth = Math.max(2, scale * 0.075);
+            ctx.beginPath();
+            for (let i = 0; i < 6; i++) {
+              const a = (i / 6) * Math.PI * 2;
+              const hx = bx + Math.cos(a) * br * 0.88;
+              const hy = by + Math.sin(a) * br * 0.88;
+              if (i === 0) ctx.moveTo(hx, hy);
+              else ctx.lineTo(hx, hy);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Glowing central rune diamond crown
+            ctx.fillStyle = runeColor;
+            ctx.beginPath();
+            ctx.moveTo(bx, by - br * 0.34);
+            ctx.lineTo(bx + br * 0.34, by);
+            ctx.lineTo(bx, by + br * 0.34);
+            ctx.lineTo(bx - br * 0.34, by);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        // 5. Destructible Crystals
+        for (const c of sim.crystals) {
+          if (c.destroyed) continue;
+          const kx = toX(c.x);
+          const ky = toY(c.z);
+          const kr = c.radius * scale;
+          const ratio = c.hp / Math.max(1, c.maxHp);
+
+          ctx.save();
+          ctx.translate(kx, ky);
+          ctx.rotate((c.x * 1.3 + c.z * 0.9) % (Math.PI * 2));
+
+          // Cyan crystal glow halo
+          const cg = ctx.createRadialGradient(0, 0, kr * 0.1, 0, 0, kr * 1.4);
+          cg.addColorStop(0, 'rgba(125, 211, 252, 0.65)');
+          cg.addColorStop(1, 'rgba(14, 165, 233, 0)');
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(0, 0, kr * 1.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Faceted crystal cluster
+          ctx.fillStyle = ratio < 0.5 ? '#bae6fd' : '#38bdf8';
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = Math.max(1.5, scale * 0.055);
+          ctx.beginPath();
+          ctx.moveTo(0, -kr * 1.02);
+          ctx.lineTo(kr * 0.86, -kr * 0.15);
+          ctx.lineTo(kr * 0.52, kr * 0.88);
+          ctx.lineTo(-kr * 0.62, kr * 0.78);
+          ctx.lineTo(-kr * 0.88, -kr * 0.25);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Visible fracture lines when damaged
+          if (ratio < 0.85) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = Math.max(1.5, scale * 0.05);
+            ctx.beginPath();
+            ctx.moveTo(-kr * 0.45, -kr * 0.35);
+            ctx.lineTo(0, 0);
+            ctx.lineTo(kr * 0.48, kr * 0.32);
+            if (ratio < 0.5) {
+              ctx.moveTo(kr * 0.32, -kr * 0.5);
+              ctx.lineTo(-kr * 0.38, kr * 0.44);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 6. AoE Rings (Phoenix Fiery Explosion / Banshee Sonic Scream)
+        for (const ring of sim.aoeRings) {
+          const rx = toX(ring.x);
+          const ry = toY(ring.z);
+          const rr = Math.max(4, ring.radius * scale);
+          const alpha = Math.max(0.12, 1 - ring.elapsed / Math.max(0.05, ring.duration));
+
+          const grad = ctx.createRadialGradient(rx, ry, rr * 0.45, rx, ry, rr);
+          if (ring.kind === 'phoenix') {
+            grad.addColorStop(0, `rgba(254, 240, 138, ${alpha * 0.15})`);
+            grad.addColorStop(0.7, `rgba(249, 115, 22, ${alpha * 0.72})`);
+            grad.addColorStop(1, `rgba(254, 240, 138, ${alpha * 0.9})`);
+          } else {
+            grad.addColorStop(0, `rgba(192, 132, 252, ${alpha * 0.12})`);
+            grad.addColorStop(0.75, `rgba(168, 85, 247, ${alpha * 0.65})`);
+            grad.addColorStop(1, `rgba(245, 208, 254, ${alpha * 0.9})`);
+          }
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(rx, ry, rr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 7. Melee Slash Arcs
+        for (const sl of sim.meleeSlashes) {
+          const sx = toX(sl.x);
+          const sy = toY(sl.z);
+          const progress = sl.elapsed / Math.max(0.05, sl.duration);
+          const alpha = Math.max(0, 1 - progress);
+          const sr = (sl.kind === 'club' ? 1.55 : 1.45) * scale;
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.strokeStyle = sl.color;
+          ctx.globalAlpha = alpha * 0.9;
+          ctx.lineWidth = Math.max(4, scale * (sl.kind === 'club' ? 0.34 : 0.22));
+          ctx.beginPath();
+          ctx.arc(0, 0, sr, sl.angle - 0.9, sl.angle + 0.9);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 8. Fighters (Attacker & Defender)
+        for (const f of [sim.attacker, sim.defender]) {
+          if (f.hp <= 0) continue;
+          const fx = toX(f.x);
+          const fy = toY(f.z);
+          const fr = f.radius * scale * 1.06;
+          drawUnitToken2D(ctx, f.effectiveUnitId, f.side, fx, fy, fr, {
+            facingAngle: Math.atan2(f.facingZ, f.facingX),
+            showFacingChevron: true,
+            hitFlash: f.hitFlashTimer > 0,
+            invulnerable: f.invulnerableTimer > 0,
+            mimicShimmer: f.isShapeshifter,
+            cooldownRatio: Math.max(0, Math.min(1, f.cooldown / f.cooldownDuration)),
+            timeSec: tSec,
+          });
+        }
+
+        // 9. Projectiles (all 15 bespoke unit visuals)
+        for (const p of sim.projectiles) {
+          drawProjectile2D(ctx, p, toX(p.x), toY(p.z), scale, tSec);
+        }
+
+        // 10. Spark Particles
+        for (const sp of sim.sparks) {
+          const alpha = Math.max(0, 1 - sp.life / Math.max(0.05, sp.maxLife));
+          ctx.fillStyle = sp.color;
+          ctx.globalAlpha = alpha;
+          const sr = Math.max(1.8, sp.size * scale * (0.6 + alpha * 0.6));
+          ctx.beginPath();
+          ctx.arc(toX(sp.x), toY(sp.z) - sp.y * scale * 0.35, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.restore();
+      }
+
+      rafId = window.requestAnimationFrame(renderFrame);
+    };
+
+    rafId = window.requestAnimationFrame(renderFrame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mousemove', onMouseMove);
+    };
+  }, [
+    arenaMode,
+    biome,
+    combatSetup,
+    difficulty,
+    gameMode,
+    isFactionAi,
+    aiController,
+    onCombatEvents,
+    onHudUpdate,
+    resolveCombat,
+  ]);
+
+  const bgGradient =
+    biome === 'light'
+      ? 'radial-gradient(circle at 50% 45%, #344466 0%, #161d2e 78%)'
+      : biome === 'mid'
+      ? 'radial-gradient(circle at 50% 45%, #232a36 0%, #0e1218 78%)'
+      : 'radial-gradient(circle at 50% 45%, #2b1116 0%, #0c050a 78%)';
+
+  return (
+    <div
+      className="fixed inset-0 flex items-center justify-center overflow-hidden select-none"
+      style={{ background: bgGradient }}
+    >
+      <canvas
+        ref={canvasRef}
+        className="rounded-2xl shadow-[0_24px_65px_rgba(0,0,0,0.78)] border border-amber-400/35"
+      />
+    </div>
+  );
+};

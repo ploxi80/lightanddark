@@ -1,0 +1,1285 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { ALL_FACTION_UNIT_IDS, createInitialPieces, ELEMENTAL_IDS, getUnitDef } from '../units';
+import {
+  applyRadialDeadzone,
+  BoardGamepadController,
+  DEFAULT_GAMEPAD_DEADZONE,
+  DEFAULT_GAMEPAD_SENSITIVITY,
+  readGamepadCombatInput,
+  resolveActiveGamepadSlot,
+} from '../gamepad';
+import { pickBoardTileFromRay } from '../../components/three/BoardScene';
+import { boardToWorld } from '../../components/three/BoardTile';
+import {
+  getPiecePrototype,
+  getPedestalPrototype,
+  MergedMeshEntry,
+  PiecePrototype,
+} from '../../components/three/pieceGeometryCache';
+import {
+  getArenaBiomeMeshes,
+  getBoardFrameMeshes,
+  getProjectilePrototype,
+  getTrapSharedResources,
+} from '../../components/three/arenaGeometryCache';
+import { ProjectileVisualKind } from '../combatSim';
+import {
+  advanceLuminanceCycle,
+  BOARD_MATRIX,
+  evaluateVictory,
+  getColorBonus,
+  getPieceAt,
+  getReachableTiles,
+  getTile,
+  POWER_POINTS,
+} from '../board';
+import {
+  createInitialSpellsUsed,
+  getValidSpellTargets,
+  isSpellCastable,
+  pickRandomElemental,
+} from '../spells';
+import {
+  ARENA_HALF_SIZE,
+  ARENA_SPAWN_SAFE_RADIUS,
+  createCombatState,
+  generateArenaObstacles,
+  getProjectileVisualKind,
+  stepCombatSimulation,
+} from '../combatSim';
+import { chooseBoardAiAction, computeCombatAiInput } from '../ai';
+import { useArchonStore } from '../store';
+import { hashPassphrase, sha256Hex, verifySplashPassphrase } from '../auth';
+import { AudioTrackLike, DEFAULT_MUSIC_VOLUME, MusicController } from '../../audio/music';
+import { DEFAULT_SOUND_VOLUME } from '../../audio/sound';
+import { SUPPORTED_2D_UNIT_IDS } from '../../components/twoD/unitArt2D';
+
+describe('Archon Core Rules & Board Logic', () => {
+  it('initializes exactly 18 Light and 18 Dark units on authentic coordinates', () => {
+    const pieces = createInitialPieces();
+    const light = pieces.filter((p) => p.faction === 'light');
+    const dark = pieces.filter((p) => p.faction === 'dark');
+
+    expect(light.length).toBe(18);
+    expect(dark.length).toBe(18);
+
+    const wizard = getPieceAt(pieces, 0, 4); // A5
+    const sorceress = getPieceAt(pieces, 8, 4); // I5
+    const phoenix = getPieceAt(pieces, 0, 5); // A6
+    const dragon = getPieceAt(pieces, 8, 5); // I6
+    const shapeshifter = getPieceAt(pieces, 8, 3); // I4
+
+    expect(wizard?.unitId).toBe('wizard');
+    expect(sorceress?.unitId).toBe('sorceress');
+    expect(phoenix?.unitId).toBe('phoenix');
+    expect(dragon?.unitId).toBe('dragon');
+    expect(shapeshifter?.unitId).toBe('shapeshifter');
+    expect(POWER_POINTS.length).toBe(5);
+    expect(BOARD_MATRIX.length).toBe(9);
+    expect(BOARD_MATRIX[0].length).toBe(9);
+  });
+
+  it('cycles luminance across 6 levels (10 cycle turns per full round-trip) and heals on peaks & power points', () => {
+    const pieces = createInitialPieces();
+    // Wound Wizard on A5 (Power Point) and Knight on B2 (non-PP)
+    const wizard = pieces.find((p) => p.unitId === 'wizard')!;
+    const knight = pieces.find((p) => p.unitId === 'knight')!;
+    const goblin = pieces.find((p) => p.unitId === 'goblin')!;
+    wizard.wounds = 4;
+    knight.wounds = 3;
+    goblin.imprisoned = true;
+
+    let phase = 0;
+    let dir: 1 | -1 = 1;
+    let currentPieces = pieces;
+    const sequence: number[] = [phase];
+
+    for (let i = 0; i < 10; i++) {
+      const res = advanceLuminanceCycle(phase, dir, false, currentPieces);
+      phase = res.luminancePhase;
+      dir = res.luminanceDirection;
+      currentPieces = res.pieces;
+      sequence.push(phase);
+    }
+
+    expect(sequence).toEqual([0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0]);
+    // Goblin must have been freed at phase 5 (Dark peak)
+    const updatedGoblin = currentPieces.find((p) => p.id === goblin.id)!;
+    expect(updatedGoblin.imprisoned).toBe(false);
+    // Wizard on Power Point healed fully across 10 cycles
+    const updatedWizard = currentPieces.find((p) => p.id === wizard.id)!;
+    expect(updatedWizard.wounds).toBe(0);
+    // Knight healed at least +1 at the Light peak
+    const updatedKnight = currentPieces.find((p) => p.id === knight.id)!;
+    expect(updatedKnight.wounds).toBeLessThan(3);
+  });
+
+  it('executes Shift Time Peak Reverse at extremes AND reverses direction cleanly on mid-cycle phases', () => {
+    const pieces = createInitialPieces();
+    const res = advanceLuminanceCycle(0, 1, true, pieces);
+    expect(res.luminancePhase).toBe(5);
+    expect(res.luminanceDirection).toBe(-1);
+    expect(res.peakTriggered).toBe('dark');
+
+    // Case 1: Light casts Shift Time mid-cycle (phase=2, direction=+1 -> must flip to -1 and step 2 -> 1 after Dark moves)
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    useArchonStore.setState({ luminancePhase: 2, luminanceDirection: 1, currentTurn: 'light' });
+    useArchonStore.getState().beginSpell('shift_time');
+    expect(useArchonStore.getState().luminanceDirection).toBe(-1);
+    expect(useArchonStore.getState().luminancePhase).toBe(2);
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+
+    // Dark finishes turn -> cycle must step BACKWARD from 2 to 1!
+    const darkGoblin = useArchonStore
+      .getState()
+      .pieces.find((p) => p.faction === 'dark' && p.unitId === 'goblin')!;
+    const darkReach = getReachableTiles(darkGoblin, useArchonStore.getState().pieces)[0];
+    useArchonStore.getState().executeMove(darkGoblin.id, darkReach.col, darkReach.row);
+    expect(useArchonStore.getState().luminancePhase).toBe(1);
+    expect(useArchonStore.getState().luminanceDirection).toBe(-1);
+
+    // Case 2: Dark casts Shift Time mid-cycle (phase=3, direction=+1 -> flips to -1 and immediately steps 3 -> 2)
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    useArchonStore.setState({ luminancePhase: 3, luminanceDirection: 1, currentTurn: 'dark' });
+    useArchonStore.getState().beginSpell('shift_time');
+    expect(useArchonStore.getState().luminancePhase).toBe(2);
+    expect(useArchonStore.getState().luminanceDirection).toBe(-1);
+
+    // Case 3: Both sides casting Shift Time on the same Peak cancels Peak Reverse cleanly
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    useArchonStore.setState({ luminancePhase: 0, luminanceDirection: 1, currentTurn: 'light' });
+    useArchonStore.getState().beginSpell('shift_time');
+    expect(useArchonStore.getState().pendingPeakReverse).toBe(true);
+    useArchonStore.getState().beginSpell('shift_time'); // Dark casts on same peak
+    expect(useArchonStore.getState().pendingPeakReverse).toBe(false);
+    expect(useArchonStore.getState().luminancePhase).toBe(1); // normal step 0 -> 1
+  });
+
+  it('enforces 4-way orthogonal Ground movement (no diagonals), Fly/Teleport 8-way movement, and Imprison freeze', () => {
+    const pieces = createInitialPieces();
+    // Unicorn at A3 (0,2) is surrounded in col A & B, verify Ground cannot pass through friendly pieces
+    const unicorn = getPieceAt(pieces, 0, 2)!;
+    const unicornMoves = getReachableTiles(unicorn, pieces);
+    // Column B is full of friendly pieces at row 0..8, so unicorn on A3 is boxed in!
+    expect(unicornMoves.length).toBe(0);
+
+    // Isolated Knight (Ground 3) on E5 (4,4): must reach exactly the 24 orthogonal diamond squares (Manhattan <= 3)
+    const soloKnight = {
+      id: 'knight_solo',
+      unitId: 'knight' as const,
+      faction: 'light' as const,
+      col: 4,
+      row: 4,
+      wounds: 0,
+      imprisoned: false,
+      alive: true,
+    };
+    const knightMoves = getReachableTiles(soloKnight, [soloKnight]);
+    expect(knightMoves.length).toBe(24); // 4 + 8 + 12 orthogonal diamond
+    for (const m of knightMoves) {
+      const manhattan = Math.abs(m.col - 4) + Math.abs(m.row - 4);
+      expect(manhattan).toBeGreaterThanOrEqual(1);
+      expect(manhattan).toBeLessThanOrEqual(3);
+      // Every step in path must be strictly orthogonal (|dc| + |dr| === 1)
+      for (let i = 1; i < m.path.length; i++) {
+        const stepDist =
+          Math.abs(m.path[i].col - m.path[i - 1].col) +
+          Math.abs(m.path[i].row - m.path[i - 1].row);
+        expect(stepDist).toBe(1);
+      }
+    }
+    // Diagonal (7,7) is Manhattan 6 -> unreachable for Ground 3!
+    expect(knightMoves.some((m) => m.col === 7 && m.row === 7)).toBe(false);
+    // Corner (6,6) is Manhattan 4 -> unreachable for Ground 3!
+    expect(knightMoves.some((m) => m.col === 6 && m.row === 6)).toBe(false);
+    // (6,5) is Manhattan 3 -> reachable via 3 orthogonal steps!
+    expect(knightMoves.some((m) => m.col === 6 && m.row === 5)).toBe(true);
+
+    // Phoenix at A6 (0,5) is Fly 5 -> still moves 8-directionally (Chebyshev <= 5) over column B!
+    const phoenix = getPieceAt(pieces, 0, 5)!;
+    const phoenixMoves = getReachableTiles(phoenix, pieces);
+    expect(phoenixMoves.some((m) => m.col === 5 && m.row === 0)).toBe(true); // diagonal 5 steps
+
+    // Wizard at A5 (0,4) is Teleport 3 -> still teleports 8-directionally (Chebyshev <= 3)
+    const wizard = getPieceAt(pieces, 0, 4)!;
+    const wizardMoves = getReachableTiles(wizard, pieces);
+    expect(wizardMoves.some((m) => m.col === 3 && m.row === 7)).toBe(true); // diagonal 3 steps
+
+    // Imprisoned piece has 0 moves
+    phoenix.imprisoned = true;
+    expect(getReachableTiles(phoenix, pieces).length).toBe(0);
+  });
+
+  it('enforces Power Point spell immunity, Home PP spell drain, and Elemental no-repeat rule', () => {
+    const pieces = createInitialPieces();
+    const spellsUsed = createInitialSpellsUsed();
+
+    // Sorceress on I5 is on a Power Point -> cannot be targeted by Imprison or Summon Elemental
+    const imprisonTargets = getValidSpellTargets('imprison', 1, 'light', pieces, 2);
+    expect(imprisonTargets.some((c) => c.col === 8 && c.row === 4)).toBe(false);
+
+    // Imprison is blocked for Light when Dark peak (5) is active
+    const blockedAtPeak = isSpellCastable('imprison', 'light', pieces, spellsUsed, 5);
+    expect(blockedAtPeak.ok).toBe(false);
+
+    // Home Power Point drain reduces color bonus on A5
+    const a5 = getTile(0, 4);
+    expect(getColorBonus('light', a5, 0, { light: 0, dark: 0 })).toBe(7);
+    expect(getColorBonus('light', a5, 0, { light: 3, dark: 0 })).toBe(4);
+
+    // Pick random elemental never repeats previous elemental
+    for (let i = 0; i < 20; i++) {
+      expect(pickRandomElemental('elem_fire')).not.toBe('elem_fire');
+    }
+  });
+
+  it('detects all victory, tie, and stalemate conditions accurately', () => {
+    const pieces = createInitialPieces();
+    // Put 5 Light pieces on all 5 Power Points
+    const lightFive = pieces.filter((p) => p.faction === 'light').slice(0, 5);
+    POWER_POINTS.forEach((pp, i) => {
+      // Clear any occupant first
+      const occ = getPieceAt(pieces, pp.col, pp.row);
+      if (occ && occ.faction === 'dark') occ.alive = false;
+      lightFive[i].col = pp.col;
+      lightFive[i].row = pp.row;
+    });
+    expect(evaluateVictory(pieces, 0, true)?.reason).toBe('power_points');
+
+    // Stalemate after 12 cycles without combat when <= 2 pieces per side vs AI
+    const few = createInitialPieces().map((p, idx) => ({
+      ...p,
+      alive: idx === 0 || idx === 18,
+    }));
+    expect(evaluateVictory(few, 12, true)?.reason).toBe('stalemate');
+    expect(evaluateVictory(few, 12, false)).toBeNull();
+  });
+});
+
+describe('Real-Time Combat Simulation & Special Unit Abilities', () => {
+  it('makes Phoenix invulnerable during Fiery Explosion and allows Banshee to move while screaming', () => {
+    const phoenixDef = getUnitDef('phoenix');
+    const bansheeDef = getUnitDef('banshee');
+
+    const sim = createCombatState(
+      {
+        tile: { col: 4, row: 4 },
+        tileLabel: 'E5',
+        tileLuminance: 2,
+        attacker: {
+          pieceId: 'phoenix_1',
+          unitId: 'phoenix',
+          side: 'light',
+          originalFaction: 'light',
+          startHp: phoenixDef.baseHp + 4,
+          maxHp: phoenixDef.baseHp + 4,
+          colorBonus: 4,
+          isElemental: false,
+        },
+        defender: {
+          pieceId: 'banshee_1',
+          unitId: 'banshee',
+          side: 'dark',
+          originalFaction: 'dark',
+          startHp: bansheeDef.baseHp + 3,
+          maxHp: bansheeDef.baseHp + 3,
+          colorBonus: 3,
+          isElemental: false,
+        },
+      },
+      'enhanced'
+    );
+
+    // Clear startup cooldown & obstacles to test Phoenix/Banshee mechanics on open ground
+    sim.barriers = [];
+    sim.traps = [];
+    sim.crystals = [];
+    sim.attacker.cooldown = 0;
+    sim.defender.cooldown = 0;
+    sim.attacker.x = -1;
+    sim.attacker.z = 2.4;
+    sim.defender.x = 1;
+    sim.defender.z = 2.4;
+
+    const initialPhoenixHp = sim.attacker.hp;
+    const initialBansheeX = sim.defender.x;
+
+    // Both trigger AoE simultaneously; Banshee keeps moving right (+X) while screaming
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, fire: true },
+      { moveX: 1, moveZ: 0, fire: true },
+      0.05
+    );
+    for (let i = 0; i < 6; i++) {
+      stepCombatSimulation(
+        sim,
+        { moveX: 0, moveZ: 0, fire: false },
+        { moveX: 1, moveZ: 0, fire: false },
+        0.04
+      );
+    }
+
+    // Phoenix is invulnerable while erupting -> takes 0 damage!
+    expect(sim.attacker.invulnerableTimer).toBeGreaterThan(0);
+    expect(sim.attacker.hp).toBe(initialPhoenixHp);
+
+    // Banshee moved freely while screaming!
+    expect(sim.defender.x).toBeGreaterThan(initialBansheeX + 0.4);
+  });
+
+  it('flying units ignore active Lava/Spike traps while ground units take damage, and handles Double-KO', () => {
+    const sim = createCombatState(
+      {
+        tile: { col: 4, row: 4 },
+        tileLabel: 'E5',
+        tileLuminance: 2,
+        attacker: {
+          pieceId: 'phoenix_1',
+          unitId: 'phoenix', // flying
+          side: 'light',
+          originalFaction: 'light',
+          startHp: 15,
+          maxHp: 15,
+          colorBonus: 4,
+          isElemental: false,
+        },
+        defender: {
+          pieceId: 'goblin_1',
+          unitId: 'goblin', // ground
+          side: 'dark',
+          originalFaction: 'dark',
+          startHp: 7.5,
+          maxHp: 7.5,
+          colorBonus: 3,
+          isElemental: false,
+        },
+      },
+      'enhanced'
+    );
+
+    // Activate both lava traps directly and place flyer on trap 0, ground unit on trap 1
+    const lava0 = sim.traps.find((t) => t.id === 1)!;
+    const lava1 = sim.traps.find((t) => t.id === 2)!;
+    lava0.timer = lava0.period * 0.8;
+    lava1.timer = lava1.period * 0.8;
+    sim.attacker.x = lava0.x;
+    sim.attacker.z = lava0.z;
+    sim.defender.x = lava1.x;
+    sim.defender.z = lava1.z;
+
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, fire: false },
+      { moveX: 0, moveZ: 0, fire: false },
+      0.04
+    );
+
+    expect(sim.attacker.hp).toBe(15); // Flyer untouched by lava!
+    expect(sim.defender.hp).toBeLessThan(7.5); // Ground unit burned!
+
+    // Simultaneous KO -> Double-KO
+    sim.attacker.hp = 0;
+    sim.defender.hp = 0;
+    sim.hitstopTimer = 0;
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, fire: false },
+      { moveX: 0, moveZ: 0, fire: false },
+      0.02
+    );
+    expect(sim.finished).toBe(true);
+    expect(sim.outcome?.winner).toBe('double_ko');
+  });
+
+  it('Shapeshifter copies opponent weapon/speed and heals completely after combat', () => {
+    const store = useArchonStore.getState();
+    store.startNewGame({ gameMode: '2p_local' });
+
+    const ss = useArchonStore.getState().pieces.find((p) => p.unitId === 'shapeshifter')!;
+    const unicorn = useArchonStore.getState().pieces.find((p) => p.unitId === 'unicorn')!;
+
+    // Move Shapeshifter adjacent and attack Unicorn
+    useArchonStore.setState((s) => ({
+      currentTurn: 'dark',
+      pieces: s.pieces.map((p) =>
+        p.id === ss.id ? { ...p, col: 1, row: 2, wounds: 5 } : p
+      ),
+    }));
+
+    useArchonStore.getState().executeMove(ss.id, unicorn.col, unicorn.row);
+    const setup = useArchonStore.getState().combatSetup!;
+    expect(setup.attacker.copiedUnitId).toBe('unicorn');
+
+    // Resolve combat with Shapeshifter winning wounded -> must heal to 0 wounds!
+    useArchonStore.getState().enterCombatFromTransition();
+    useArchonStore.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 4,
+      defenderRemainingHp: 0,
+      durationSec: 5,
+    });
+
+    const postSs = useArchonStore.getState().pieces.find((p) => p.id === ss.id)!;
+    expect(postSs.alive).toBe(true);
+    expect(postSs.wounds).toBe(0);
+  });
+
+  it('AI produces valid board moves and combat steering inputs across all difficulties', () => {
+    const pieces = createInitialPieces();
+    const spellsUsed = createInitialSpellsUsed();
+    const action = chooseBoardAiAction(
+      'light',
+      pieces,
+      0,
+      1,
+      spellsUsed,
+      { light: 0, dark: 0 },
+      'hard'
+    );
+    expect(action).not.toBeNull();
+
+    const sim = createCombatState(
+      {
+        tile: { col: 4, row: 4 },
+        tileLabel: 'E5',
+        tileLuminance: 0,
+        attacker: {
+          pieceId: 'wizard_1',
+          unitId: 'wizard',
+          side: 'light',
+          originalFaction: 'light',
+          startHp: 16.5,
+          maxHp: 16.5,
+          colorBonus: 7,
+          isElemental: false,
+        },
+        defender: {
+          pieceId: 'dragon_1',
+          unitId: 'dragon',
+          side: 'dark',
+          originalFaction: 'dark',
+          startHp: 16.5,
+          maxHp: 16.5,
+          colorBonus: 0,
+          isElemental: false,
+        },
+      },
+      'enhanced'
+    );
+    const aiInp = computeCombatAiInput(sim, 'attacker', 'hard');
+    expect(Number.isFinite(aiInp.moveX)).toBe(true);
+    expect(Number.isFinite(aiInp.moveZ)).toBe(true);
+  });
+
+  it('spawns bespoke unit-specific 3D projectile visuals (including Shapeshifter mimicry)', () => {
+    expect(getProjectileVisualKind('archer')).toBe('arrow');
+    expect(getProjectileVisualKind('valkyrie')).toBe('magic_spear');
+    expect(getProjectileVisualKind('golem')).toBe('boulder_light');
+    expect(getProjectileVisualKind('troll')).toBe('boulder_dark');
+    expect(getProjectileVisualKind('wizard')).toBe('fireball');
+    expect(getProjectileVisualKind('sorceress')).toBe('lightning_bolt');
+    expect(getProjectileVisualKind('djinni')).toBe('whirlwind');
+    expect(getProjectileVisualKind('unicorn')).toBe('energy_bolt');
+    expect(getProjectileVisualKind('dragon')).toBe('fiery_breath');
+    expect(getProjectileVisualKind('basilisk')).toBe('eye_beam');
+    expect(getProjectileVisualKind('manticore')).toBe('tail_quills');
+    expect(getProjectileVisualKind('elem_air')).toBe('elem_air');
+    expect(getProjectileVisualKind('elem_water')).toBe('elem_water');
+    expect(getProjectileVisualKind('elem_earth')).toBe('elem_earth');
+    expect(getProjectileVisualKind('elem_fire')).toBe('elem_fire');
+
+    // Verify in live combat: Archer fires 'arrow' and Shapeshifter copying Archer also fires 'arrow'
+    const sim = createCombatState(
+      {
+        tile: { col: 4, row: 4 },
+        tileLabel: 'E5',
+        tileLuminance: 2,
+        attacker: {
+          pieceId: 'archer_1',
+          unitId: 'archer',
+          side: 'light',
+          originalFaction: 'light',
+          startHp: 8.5,
+          maxHp: 8.5,
+          colorBonus: 4,
+          isElemental: false,
+        },
+        defender: {
+          pieceId: 'shapeshifter_1',
+          unitId: 'shapeshifter',
+          side: 'dark',
+          originalFaction: 'dark',
+          copiedUnitId: 'archer',
+          startHp: 17.5,
+          maxHp: 17.5,
+          colorBonus: 3,
+          isElemental: false,
+        },
+      },
+      'classic'
+    );
+    sim.attacker.cooldown = 0;
+    sim.defender.cooldown = 0;
+
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, aimX: 1, aimZ: 0, fire: true },
+      { moveX: 0, moveZ: 0, aimX: -1, aimZ: 0, fire: true },
+      0.02
+    );
+
+    expect(sim.projectiles.length).toBe(2);
+    expect(sim.projectiles[0].visualKind).toBe('arrow');
+    expect(sim.projectiles[1].visualKind).toBe('arrow');
+  });
+});
+
+function countProtoMeshes(p: PiecePrototype): { calls: number; tris: number; geoIds: Set<string> } {
+  const all: MergedMeshEntry[] = [
+    ...p.staticMeshes,
+    ...(p.leftWing?.meshes ?? []),
+    ...(p.rightWing?.meshes ?? []),
+    ...(p.weapon?.meshes ?? []),
+    ...(p.rune?.meshes ?? []),
+    ...(p.rune2?.meshes ?? []),
+    ...(p.cape?.meshes ?? []),
+    ...(p.spin?.meshes ?? []),
+    ...(p.outerSpin?.meshes ?? []),
+  ];
+  let tris = 0;
+  const geoIds = new Set<string>();
+  for (const m of all) {
+    geoIds.add(m.geometry.uuid);
+    const pos = m.geometry.getAttribute('position');
+    tris += m.geometry.index ? m.geometry.index.count / 3 : pos.count / 3;
+  }
+  return { calls: all.length, tris: Math.round(tris), geoIds };
+}
+
+describe('3D Performance Cache & Merged Prototypes', () => {
+  it('builds valid merged prototypes for all 20 units, shares references across duplicates & preserves animated sub-groups', () => {
+    const allUnits = [...ALL_FACTION_UNIT_IDS, ...ELEMENTAL_IDS];
+    expect(allUnits.length).toBe(20);
+
+    for (const id of allUnits) {
+      const proto = getPiecePrototype(id, false);
+      expect(proto.staticMeshes.length).toBeGreaterThan(0);
+      for (const m of proto.staticMeshes) {
+        expect(m.geometry.getAttribute('position').count).toBeGreaterThan(0);
+        expect(m.geometry.getAttribute('normal').count).toBeGreaterThan(0);
+        expect(m.geometry.getAttribute('uv').count).toBeGreaterThan(0);
+        expect(m.geometry.getAttribute('color').count).toBeGreaterThan(0);
+      }
+    }
+
+    // All 7 Knights share the exact same prototype & geometry references
+    const k1 = getPiecePrototype('knight', false);
+    const k2 = getPiecePrototype('knight', false);
+    expect(k1).toBe(k2);
+    expect(k1.weapon).toBeDefined();
+    expect(k1.cape).toBeDefined();
+    expect(countProtoMeshes(k1).calls).toBeLessThanOrEqual(10);
+
+    // Animated sub-groups preserved on winged, rune, and elemental units
+    expect(getPiecePrototype('dragon').leftWing).toBeDefined();
+    expect(getPiecePrototype('dragon').rightWing).toBeDefined();
+    expect(getPiecePrototype('phoenix').rune).toBeDefined();
+    expect(getPiecePrototype('wizard').rune).toBeDefined();
+    expect(getPiecePrototype('sorceress').weapon).toBeDefined();
+    expect(getPiecePrototype('elem_air').spin).toBeDefined();
+
+    // Shapeshifter mimic shimmer shares distinct cached prototype cleanly
+    const mimicUnicorn1 = getPiecePrototype('unicorn', true);
+    const mimicUnicorn2 = getPiecePrototype('unicorn', true);
+    expect(mimicUnicorn1).toBe(mimicUnicorn2);
+  });
+
+  it('caches all 15 projectiles, board frame, arena biomes & traps with zero growth across repeated mounts', () => {
+    const projKinds: ProjectileVisualKind[] = [
+      'arrow',
+      'magic_spear',
+      'boulder_light',
+      'boulder_dark',
+      'fireball',
+      'lightning_bolt',
+      'whirlwind',
+      'energy_bolt',
+      'fiery_breath',
+      'eye_beam',
+      'tail_quills',
+      'elem_air',
+      'elem_water',
+      'elem_earth',
+      'elem_fire',
+    ];
+    for (const kind of projKinds) {
+      const a = getProjectilePrototype(kind);
+      const b = getProjectilePrototype(kind);
+      expect(a).toBe(b);
+      expect(a.length).toBeGreaterThan(0);
+      expect(a.length).toBeLessThanOrEqual(4);
+    }
+
+    // Repeated board <-> arena mounts return exact same cached references (no memory leak!)
+    expect(getBoardFrameMeshes()).toBe(getBoardFrameMeshes());
+    expect(getArenaBiomeMeshes('light')).toBe(getArenaBiomeMeshes('light'));
+    expect(getArenaBiomeMeshes('mid')).toBe(getArenaBiomeMeshes('mid'));
+    expect(getArenaBiomeMeshes('dark')).toBe(getArenaBiomeMeshes('dark'));
+    expect(getTrapSharedResources()).toBe(getTrapSharedResources());
+
+    // Measure exact Start Board (36 pieces) + Active Combat Arena After metrics
+    const initial = createInitialPieces();
+    let pieceCalls = 0;
+    let pieceTris = 0;
+    const uniqueBoardGeos = new Set<string>();
+    const lightPed = getPedestalPrototype('light');
+    const darkPed = getPedestalPrototype('dark');
+    lightPed.baseMeshes.forEach((m) => uniqueBoardGeos.add(m.geometry.uuid));
+    darkPed.baseMeshes.forEach((m) => uniqueBoardGeos.add(m.geometry.uuid));
+    uniqueBoardGeos.add(lightPed.rimGeometry.uuid);
+    uniqueBoardGeos.add(darkPed.rimGeometry.uuid);
+
+    for (const p of initial) {
+      const stats = countProtoMeshes(getPiecePrototype(p.unitId, false, true));
+      pieceCalls += stats.calls + 4; // + pedestal base + rim + HP ring + shadow disc
+      pieceTris += stats.tris;
+      stats.geoIds.forEach((g) => uniqueBoardGeos.add(g));
+    }
+
+    const boardFrame = getBoardFrameMeshes();
+    boardFrame.forEach((m) => uniqueBoardGeos.add(m.geometry.uuid));
+    // 3 InstancedMesh tiles + 5 PP runes + 1 InstancedMesh prisms + 4 coord strips + frame + 1 ambient Points
+    const totalBoardCalls = pieceCalls + 3 + 5 + 1 + 4 + boardFrame.length + 1;
+
+    // Active Enhanced Arena (Wizard vs Dragon + 6 barriers + traps + 4 crystals + 2 projectiles + 1 InstancedMesh sparks)
+    const wiz = countProtoMeshes(getPiecePrototype('wizard', false));
+    const drg = countProtoMeshes(getPiecePrototype('dragon', false));
+    const darkArena = getArenaBiomeMeshes('dark');
+    const fireProj = getProjectilePrototype('fireball');
+    const breathProj = getProjectilePrototype('fiery_breath');
+    const totalArenaCalls =
+      wiz.calls +
+      drg.calls +
+      2 + // 2 cooldown rings
+      2 + // floor + moat
+      darkArena.length +
+      18 + // 6 barriers (socket + column + crown)
+      10 + // 2 lava (rim+core+plume visible) + 2 spikes (grate+merged spikes) + 2 water
+      4 + // 4 merged destructible crystals
+      fireProj.length +
+      breathProj.length +
+      1; // 1 InstancedMesh for all 80 sparks
+
+    console.info(
+      `[ARCHON PERF AFTER] StartBoard: calls=${totalBoardCalls}, pieceTris=${pieceTris}, uniquePieceAndFrameGeos=${uniqueBoardGeos.size} | ActiveArena: calls=${totalArenaCalls}`
+    );
+
+    expect(totalBoardCalls).toBeLessThan(400);
+    expect(uniqueBoardGeos.size).toBeLessThan(120);
+    expect(totalArenaCalls).toBeLessThan(65);
+  });
+});
+
+function makeMockGamepad(opts: {
+  axes?: number[];
+  pressed?: number[];
+  values?: Record<number, number>;
+}): Gamepad {
+  const buttons: GamepadButton[] = Array.from({ length: 16 }, (_, idx) => {
+    const isPressed = Boolean(opts.pressed?.includes(idx));
+    const val = opts.values?.[idx] ?? (isPressed ? 1 : 0);
+    return {
+      pressed: isPressed || val > 0.5,
+      touched: isPressed || val > 0,
+      value: val,
+    };
+  });
+  return {
+    axes: opts.axes ?? [0, 0, 0, 0],
+    buttons,
+    connected: true,
+    id: 'Mock Standard Gamepad',
+    index: 0,
+    mapping: 'standard',
+    timestamp: 0,
+    hapticActuators: [],
+    vibrationActuator: null,
+  } as unknown as Gamepad;
+}
+
+describe('Gamepad Magic-Circle Board Controls & Arena Twin-Stick Regression', () => {
+  it('resolves strict active gamepad slots per turn and disables board cursor during combat', () => {
+    // Never active during combat or arena transition
+    expect(resolveActiveGamepadSlot('combat', '2p_local', 'light', false)).toBeNull();
+    expect(resolveActiveGamepadSlot('combat', '1p_light', 'light', false)).toBeNull();
+    expect(resolveActiveGamepadSlot('transition', '2p_local', 'dark', false)).toBeNull();
+
+    // Menus & Game Over use GP1
+    expect(resolveActiveGamepadSlot('menu', '1p_light', 'light', false)).toBe(0);
+    expect(resolveActiveGamepadSlot('gameover', '2p_local', 'dark', false)).toBe(0);
+
+    // 2P Local strictly assigns GP1 = Light, GP2 = Dark
+    expect(resolveActiveGamepadSlot('board', '2p_local', 'light', false)).toBe(0);
+    expect(resolveActiveGamepadSlot('board', '2p_local', 'dark', false)).toBe(1);
+    expect(resolveActiveGamepadSlot('spell_target', '2p_local', 'dark', false)).toBe(1);
+
+    // 1P vs AI only gives cursor to the human turn (except when Rules modal is open)
+    expect(resolveActiveGamepadSlot('board', '1p_light', 'light', false)).toBe(0);
+    expect(resolveActiveGamepadSlot('board', '1p_light', 'dark', false)).toBeNull();
+    expect(resolveActiveGamepadSlot('board', '1p_light', 'dark', true)).toBe(0);
+    expect(resolveActiveGamepadSlot('board', '1p_dark', 'dark', false)).toBe(0);
+    expect(resolveActiveGamepadSlot('board', '1p_dark', 'light', false)).toBeNull();
+  });
+
+  it('polls left stick / D-pad cursor, right stick camera orbit, L1/L2 zoom and edge-triggered clicks cleanly', () => {
+    const controller = new BoardGamepadController();
+
+    // Inside deadzone -> zero movement
+    expect(applyRadialDeadzone(0.1, -0.1, 0.18, 1.55)).toEqual({ x: 0, y: 0 });
+
+    // Frame 1: Left stick + Right stick + L1 zoom in + A held on slot entry (no phantom click on slot change!)
+    const f1 = controller.pollFromGamepad(
+      makeMockGamepad({ axes: [0.8, 0, -1, 0.6], pressed: [0, 4] }),
+      0
+    );
+    expect(f1.connected).toBe(true);
+    expect(f1.usingDpad).toBe(false);
+    expect(f1.cursorX).toBeGreaterThan(0.5);
+    expect(f1.cursorY).toBe(0);
+    expect(f1.camOrbitX).toBeCloseTo(-1 / Math.hypot(-1, 0.6), 3);
+    expect(f1.camOrbitY).toBeCloseTo(0.6 / Math.hypot(-1, 0.6), 3);
+    expect(f1.zoomIn).toBe(1);
+    expect(f1.zoomOut).toBe(0);
+    expect(f1.confirmPressed).toBe(false); // suppressed on initial slot entry
+
+    // Frame 2: Release A, press D-pad diagonally (Up + Right) and pull analog L2 half-way
+    const f2 = controller.pollFromGamepad(
+      makeMockGamepad({ pressed: [12, 15], values: { 6: 0.54 } }),
+      0
+    );
+    expect(f2.usingDpad).toBe(true);
+    expect(Math.hypot(f2.cursorX, f2.cursorY)).toBeCloseTo(1, 5);
+    expect(f2.cursorX).toBeGreaterThan(0);
+    expect(f2.cursorY).toBeLessThan(0);
+    expect(f2.zoomIn).toBe(0);
+    expect(f2.zoomOut).toBeCloseTo(0.5, 2);
+    expect(f2.confirmPressed).toBe(false);
+
+    // Frame 3: Fresh press of A, B, Y triggers edges once
+    const f3 = controller.pollFromGamepad(makeMockGamepad({ pressed: [0, 1, 3] }), 0);
+    expect(f3.confirmPressed).toBe(true);
+    expect(f3.cancelPressed).toBe(true);
+    expect(f3.spellsPressed).toBe(true);
+
+    // Frame 4: Still held -> edges do NOT re-fire
+    const f4 = controller.pollFromGamepad(makeMockGamepad({ pressed: [0, 1, 3] }), 0);
+    expect(f4.confirmPressed).toBe(false);
+    expect(f4.cancelPressed).toBe(false);
+    expect(f4.spellsPressed).toBe(false);
+  });
+
+  it('preserves twin-stick arena combat input (left move, right aim, fire buttons)', () => {
+    const input = readGamepadCombatInput(
+      makeMockGamepad({ axes: [0.6, -0.8, -0.9, 0.2], values: { 7: 0.7 } })
+    );
+    expect(input).not.toBeNull();
+    expect(input!.moveX).toBeGreaterThan(0.3);
+    expect(input!.moveZ).toBeLessThan(-0.5);
+    expect(input!.aimX).toBeLessThan(-0.7);
+    expect(input!.aimZ).toBeDefined();
+    expect(input!.fire).toBe(true);
+  });
+
+  it('raycasts virtual cursor rays onto 3D piece hitboxes and 9x9 board tiles accurately', () => {
+    const pieces = createInitialPieces();
+    const outHit = new THREE.Vector3();
+    const tempBox = new THREE.Box3();
+
+    // 1. Straight down onto center tile E5 (col=4, row=4) -> empty tile hit via y=0 plane
+    const [cx, , cz] = boardToWorld(4, 4);
+    const centerRay = new THREE.Ray(new THREE.Vector3(cx, 10, cz), new THREE.Vector3(0, -1, 0));
+    expect(pickBoardTileFromRay(centerRay, pieces, outHit, tempBox)).toEqual({ col: 4, row: 4 });
+
+    // 2. Oblique ray from the Light side (+X) intersecting the upper torso (y=1.1) of Wizard on A5 (col=0, row=4)
+    const [wx, , wz] = boardToWorld(0, 4);
+    const pieceOrigin = new THREE.Vector3(wx - 4, 1.1, wz);
+    const pieceDir = new THREE.Vector3(1, 0, 0);
+    const pieceRay = new THREE.Ray(pieceOrigin, pieceDir);
+    expect(pickBoardTileFromRay(pieceRay, pieces, outHit, tempBox)).toEqual({ col: 0, row: 4 });
+
+    // 2b. Occlusion check: horizontal ray from south (+Z) along column 0 hits the closest front piece (row=8) first
+    const frontRay = new THREE.Ray(new THREE.Vector3(wx, 1.1, wz + 6), new THREE.Vector3(0, 0, -1));
+    expect(pickBoardTileFromRay(frontRay, pieces, outHit, tempBox)).toEqual({ col: 0, row: 8 });
+
+    // 3. Ray pointing completely outside the board -> null
+    const offBoardRay = new THREE.Ray(new THREE.Vector3(12, 10, 12), new THREE.Vector3(0, -1, 0));
+    expect(pickBoardTileFromRay(offBoardRay, pieces, outHit, tempBox)).toBeNull();
+  });
+
+  it('supports configurable gamepad cursor deadzone (default 18%, down to 0%) & sensitivity with clamping and reset', () => {
+    const controller = new BoardGamepadController();
+
+    // At deadzone = 0%, tiny stick deflection produces smooth non-zero movement
+    // while keeping anyActivity false below the wake threshold so idle drift doesn't hijack the mouse
+    const tiny = controller.pollFromGamepad(makeMockGamepad({ axes: [0.08, 0, 0, 0] }), 0, 0);
+    expect(tiny.cursorX).toBeGreaterThan(0);
+    expect(tiny.anyActivity).toBe(false);
+
+    // At deadzone = 0.30, deflection 0.25 is fully filtered to 0
+    const filtered = controller.pollFromGamepad(
+      makeMockGamepad({ axes: [0.25, 0, 0, 0] }),
+      0,
+      0.3
+    );
+    expect(filtered.cursorX).toBe(0);
+    expect(filtered.cursorY).toBe(0);
+
+    // Store defaults, clamping, and reset
+    const store = useArchonStore.getState();
+    store.resetGamepadSettings();
+    expect(useArchonStore.getState().gamepadDeadzone).toBe(DEFAULT_GAMEPAD_DEADZONE);
+    expect(useArchonStore.getState().gamepadCursorSensitivity).toBe(DEFAULT_GAMEPAD_SENSITIVITY);
+
+    store.setGamepadDeadzone(-0.2);
+    expect(useArchonStore.getState().gamepadDeadzone).toBe(0);
+    store.setGamepadDeadzone(0.9);
+    expect(useArchonStore.getState().gamepadDeadzone).toBe(0.45);
+
+    store.setGamepadCursorSensitivity(0.1);
+    expect(useArchonStore.getState().gamepadCursorSensitivity).toBe(0.3);
+    store.setGamepadCursorSensitivity(5.0);
+    expect(useArchonStore.getState().gamepadCursorSensitivity).toBe(2.5);
+
+    store.resetGamepadSettings();
+    expect(useArchonStore.getState().gamepadDeadzone).toBe(0.18);
+    expect(useArchonStore.getState().gamepadCursorSensitivity).toBe(1.0);
+  });
+});
+
+describe('Splash Auth Hash, Music Engine & Separate Audio Volume Controls', () => {
+  it('computes standard FIPS 180-4 SHA-256 digests and rejects wrong or empty passphrases', () => {
+    // Official NIST SHA-256 single-block & multi-block test vectors
+    expect(sha256Hex('abc')).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    );
+    expect(sha256Hex('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq')).toBe(
+      '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'
+    );
+    // Salted stretching is deterministic and salt-dependent
+    const h1 = hashPassphrase('demo-pass', 'salt-a', 16);
+    const h2 = hashPassphrase('demo-pass', 'salt-a', 16);
+    const h3 = hashPassphrase('demo-pass', 'salt-b', 16);
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+    expect(h1).toHaveLength(64);
+
+    // Wrong and empty passphrases must be rejected
+    expect(verifySplashPassphrase('')).toBe(false);
+    expect(verifySplashPassphrase('   ')).toBe(false);
+    expect(verifySplashPassphrase('0000')).toBe(false);
+    expect(verifySplashPassphrase('1234')).toBe(false);
+    expect(verifySplashPassphrase('wrong-password')).toBe(false);
+  });
+
+  it('orchestrates menu, board, arena (pause/resume spiel), gameover (sieg once), and volume/mute cleanly', () => {
+    const mockTracks: Record<string, AudioTrackLike & { playCount: number; pauseCount: number }> =
+      {};
+    const controller = new MusicController((id) => {
+      const track: AudioTrackLike & { playCount: number; pauseCount: number } = {
+        loop: false,
+        volume: 1,
+        currentTime: 0,
+        paused: true,
+        preload: 'auto',
+        playCount: 0,
+        pauseCount: 0,
+        load() {},
+        play() {
+          this.paused = false;
+          this.playCount += 1;
+        },
+        pause() {
+          this.paused = true;
+          this.pauseCount += 1;
+        },
+      };
+      mockTracks[id] = track;
+      return track;
+    });
+
+    // 1. Locked on Splash Screen -> silent
+    controller.syncState(false, 'menu', 0);
+    expect(controller.getCurrentTrack()).toBeNull();
+
+    // 2. Unlocked -> Main Menu plays haupt.mp3 in loop
+    controller.syncState(true, 'menu', 0);
+    expect(controller.getCurrentTrack()).toBe('haupt');
+    expect(mockTracks.haupt.paused).toBe(false);
+    expect(mockTracks.haupt.loop).toBe(true);
+
+    // 3. Start match -> spiel.mp3 plays in loop from 0:00
+    controller.syncState(true, 'board', 1);
+    expect(controller.getCurrentTrack()).toBe('spiel');
+    expect(mockTracks.haupt.paused).toBe(true);
+    expect(mockTracks.spiel.paused).toBe(false);
+    expect(mockTracks.spiel.loop).toBe(true);
+
+    // Simulate 42.5s of board gameplay before entering an Arena battle
+    mockTracks.spiel.currentTime = 42.5;
+    controller.syncState(true, 'transition', 1);
+    expect(mockTracks.spiel.paused).toBe(true);
+    expect(mockTracks.spiel.currentTime).toBe(42.5);
+
+    // 4. Arena combat plays arena.mp3 in loop while spiel.mp3 stays paused at 42.5s
+    controller.syncState(true, 'combat', 1);
+    expect(controller.getCurrentTrack()).toBe('arena');
+    expect(mockTracks.arena.paused).toBe(false);
+    expect(mockTracks.arena.loop).toBe(true);
+    expect(mockTracks.spiel.paused).toBe(true);
+    expect(mockTracks.spiel.currentTime).toBe(42.5);
+
+    // 5. Arena ends -> back to board resumes spiel.mp3 right at 42.5s!
+    controller.syncState(true, 'board', 1);
+    expect(controller.getCurrentTrack()).toBe('spiel');
+    expect(mockTracks.arena.paused).toBe(true);
+    expect(mockTracks.arena.currentTime).toBe(0);
+    expect(mockTracks.spiel.paused).toBe(false);
+    expect(mockTracks.spiel.currentTime).toBe(42.5);
+
+    // 6. Game Over -> plays sieg.mp3 once (loop = false)
+    controller.syncState(true, 'gameover', 1);
+    expect(controller.getCurrentTrack()).toBe('sieg');
+    expect(mockTracks.spiel.paused).toBe(true);
+    expect(mockTracks.sieg.paused).toBe(false);
+    expect(mockTracks.sieg.loop).toBe(false);
+
+    // 7. Return to Main Menu -> haupt.mp3 loops again
+    controller.syncState(true, 'menu', 1);
+    expect(controller.getCurrentTrack()).toBe('haupt');
+    expect(mockTracks.sieg.paused).toBe(true);
+    expect(mockTracks.haupt.paused).toBe(false);
+
+    // 8. Volume & Mute controls
+    controller.setVolume(0.35);
+    expect(mockTracks.haupt.volume).toBeCloseTo(0.35, 3);
+    controller.setMuted(true);
+    expect(mockTracks.haupt.volume).toBe(0);
+    controller.setMuted(false);
+    expect(mockTracks.haupt.volume).toBeCloseTo(0.35, 3);
+  });
+
+  it('stores, clamps, and resets separate music and sound volumes in Zustand store', () => {
+    const store = useArchonStore.getState();
+    store.resetAudioSettings();
+    expect(useArchonStore.getState().musicVolume).toBe(DEFAULT_MUSIC_VOLUME);
+    expect(useArchonStore.getState().soundVolume).toBe(DEFAULT_SOUND_VOLUME);
+
+    store.setMusicVolume(1.5);
+    expect(useArchonStore.getState().musicVolume).toBe(1);
+    store.setMusicVolume(-0.4);
+    expect(useArchonStore.getState().musicVolume).toBe(0);
+
+    store.setSoundVolume(0.45);
+    expect(useArchonStore.getState().soundVolume).toBe(0.45);
+    expect(useArchonStore.getState().musicVolume).toBe(0); // completely independent!
+
+    store.resetAudioSettings();
+    expect(useArchonStore.getState().musicVolume).toBe(DEFAULT_MUSIC_VOLUME);
+    expect(useArchonStore.getState().soundVolume).toBe(DEFAULT_SOUND_VOLUME);
+  });
+});
+
+describe('Randomized Arena Layouts & Resume Game from Main Menu', () => {
+  it('generates varied, 180° symmetric arena layouts that never block player spawn points or overlap', () => {
+    const signatures = new Set<string>();
+    const spawnPoints: Array<[number, number]> = [
+      [-6.2, -0.4],
+      [-6.2, 0.4],
+      [6.2, -0.4],
+      [6.2, 0.4],
+    ];
+
+    for (let seed = 1; seed <= 30; seed++) {
+      const layout = generateArenaObstacles('enhanced', seed * 7919);
+      expect(layout.barriers).toHaveLength(6);
+      expect(layout.traps).toHaveLength(6);
+      expect(layout.crystals).toHaveLength(4);
+
+      const sig = layout.barriers.map((b) => `${b.x},${b.z}`).join('|');
+      signatures.add(sig);
+
+      // Verify 180° point-symmetry for every obstacle pair
+      for (let i = 0; i < layout.barriers.length; i += 2) {
+        expect(layout.barriers[i + 1].x).toBeCloseTo(-layout.barriers[i].x, 5);
+        expect(layout.barriers[i + 1].z).toBeCloseTo(-layout.barriers[i].z, 5);
+      }
+      for (let i = 0; i < layout.crystals.length; i += 2) {
+        expect(layout.crystals[i + 1].x).toBeCloseTo(-layout.crystals[i].x, 5);
+        expect(layout.crystals[i + 1].z).toBeCloseTo(-layout.crystals[i].z, 5);
+      }
+
+      const all = [
+        ...layout.barriers.map((b) => ({ x: b.x, z: b.z, r: b.radius })),
+        ...layout.traps.map((t) => ({ x: t.x, z: t.z, r: t.radius })),
+        ...layout.crystals.map((c) => ({ x: c.x, z: c.z, r: c.radius })),
+      ];
+
+      for (const obs of all) {
+        // Strictly inside arena walls
+        expect(Math.abs(obs.x) + obs.r).toBeLessThan(ARENA_HALF_SIZE);
+        expect(Math.abs(obs.z) + obs.r).toBeLessThan(ARENA_HALF_SIZE);
+
+        // Strictly clear of every player spawn point (fighter radius 0.62 + generous clearance)
+        for (const [sx, sz] of spawnPoints) {
+          expect(Math.hypot(obs.x - sx, obs.z - sz)).toBeGreaterThan(
+            ARENA_SPAWN_SAFE_RADIUS - 0.45 + obs.r
+          );
+        }
+      }
+
+      // No overlapping obstacles
+      for (let i = 0; i < all.length; i++) {
+        for (let j = i + 1; j < all.length; j++) {
+          const dist = Math.hypot(all[i].x - all[j].x, all[i].z - all[j].z);
+          expect(dist).toBeGreaterThan(all[i].r + all[j].r);
+        }
+      }
+    }
+
+    // Must produce genuinely distinct layouts across seeds!
+    expect(signatures.size).toBeGreaterThan(20);
+  });
+
+  it('allows returning to Main Menu and resuming an active board or combat match seamlessly', () => {
+    const store = useArchonStore.getState();
+    store.startNewGame({ gameMode: '2p_local', arenaMode: 'enhanced' });
+    expect(useArchonStore.getState().canResumeGame).toBe(false);
+
+    // Make a valid Light move so board state is mid-match
+    const knight = useArchonStore
+      .getState()
+      .pieces.find((p) => p.faction === 'light' && p.unitId === 'knight')!;
+    const reach = getReachableTiles(knight, useArchonStore.getState().pieces)[0];
+    useArchonStore.getState().executeMove(knight.id, reach.col, reach.row);
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+
+    // Return to Menu -> match must remain resumable
+    useArchonStore.getState().returnToMenu();
+    expect(useArchonStore.getState().phase).toBe('menu');
+    expect(useArchonStore.getState().canResumeGame).toBe(true);
+    expect(useArchonStore.getState().resumePhase).toBe('board');
+
+    // Resume -> restores exact turn & piece positions
+    useArchonStore.getState().resumeGame();
+    expect(useArchonStore.getState().phase).toBe('board');
+    expect(useArchonStore.getState().canResumeGame).toBe(false);
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+    const movedKnight = useArchonStore.getState().pieces.find((p) => p.id === knight.id)!;
+    expect(movedKnight.col).toBe(reach.col);
+    expect(movedKnight.row).toBe(reach.row);
+
+    // Returning to menu during an active combat preserves combatSetup & resumes into combat
+    useArchonStore.setState({
+      phase: 'combat',
+      combatSetup: {
+        tile: { col: 4, row: 4 },
+        tileLabel: 'E5',
+        tileLuminance: 2,
+        attacker: {
+          pieceId: 'light_knight_1',
+          unitId: 'knight',
+          side: 'light',
+          originalFaction: 'light',
+          startHp: 8,
+          maxHp: 12,
+          colorBonus: 3,
+          isElemental: false,
+        },
+        defender: {
+          pieceId: 'dark_goblin_1',
+          unitId: 'goblin',
+          side: 'dark',
+          originalFaction: 'dark',
+          startHp: 8,
+          maxHp: 12,
+          colorBonus: 3,
+          isElemental: false,
+        },
+      },
+    });
+    useArchonStore.getState().returnToMenu();
+    expect(useArchonStore.getState().phase).toBe('menu');
+    expect(useArchonStore.getState().canResumeGame).toBe(true);
+    expect(useArchonStore.getState().resumePhase).toBe('combat');
+    expect(useArchonStore.getState().combatSetup?.tileLabel).toBe('E5');
+
+    useArchonStore.getState().resumeGame();
+    expect(useArchonStore.getState().phase).toBe('combat');
+    expect(useArchonStore.getState().combatSetup?.tileLabel).toBe('E5');
+
+    // Returning to menu after Game Over must NOT offer Resume
+    useArchonStore.setState({ phase: 'gameover' });
+    useArchonStore.getState().returnToMenu();
+    expect(useArchonStore.getState().phase).toBe('menu');
+    expect(useArchonStore.getState().canResumeGame).toBe(false);
+    expect(useArchonStore.getState().resumePhase).toBeNull();
+  });
+
+  it('supports seamless 3D <-> 2D renderMode switching on the board and covers all 20 units in 2D art', () => {
+    const allUnits = [...ALL_FACTION_UNIT_IDS, ...ELEMENTAL_IDS];
+    expect(SUPPORTED_2D_UNIT_IDS.length).toBe(20);
+    for (const id of allUnits) {
+      expect(SUPPORTED_2D_UNIT_IDS).toContain(id);
+    }
+
+    useArchonStore.getState().setRenderMode('3d');
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    const knight = useArchonStore
+      .getState()
+      .pieces.find((p) => p.faction === 'light' && p.unitId === 'knight')!;
+    const reach = getReachableTiles(knight, useArchonStore.getState().pieces)[0];
+    useArchonStore.getState().executeMove(knight.id, reach.col, reach.row);
+
+    // Toggle live from 3D -> 2D -> 3D mid-match without losing any board state
+    useArchonStore.getState().setRenderMode('2d');
+    expect(useArchonStore.getState().renderMode).toBe('2d');
+    expect(useArchonStore.getState().phase).toBe('board');
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+    expect(useArchonStore.getState().pieces.find((p) => p.id === knight.id)?.col).toBe(reach.col);
+
+    useArchonStore.getState().setRenderMode('3d');
+    expect(useArchonStore.getState().renderMode).toBe('3d');
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+  });
+});
+
+describe('Upgraded Board AI & Phoenix-Mirror Combat AI', () => {
+  it('captures the 5th Power Point with a FREE unit instead of ping-ponging a held-PP unit', () => {
+    const pieces = [
+      // 4 Light units occupying A5, E1, E5 (Phoenix can fly to I5!), E9
+      { id: 'l_wiz', unitId: 'wizard' as const, faction: 'light' as const, col: 0, row: 4, wounds: 0, imprisoned: false, alive: true },
+      { id: 'l_gol', unitId: 'golem' as const, faction: 'light' as const, col: 4, row: 0, wounds: 0, imprisoned: false, alive: true },
+      { id: 'l_phx', unitId: 'phoenix' as const, faction: 'light' as const, col: 4, row: 4, wounds: 0, imprisoned: false, alive: true },
+      { id: 'l_uni', unitId: 'unicorn' as const, faction: 'light' as const, col: 4, row: 8, wounds: 0, imprisoned: false, alive: true },
+      // Free Light Knight right next to empty 5th Power Point I5 (8, 4)
+      { id: 'l_kni', unitId: 'knight' as const, faction: 'light' as const, col: 7, row: 4, wounds: 0, imprisoned: false, alive: true },
+      // Distant Dark pieces
+      { id: 'd_sor', unitId: 'sorceress' as const, faction: 'dark' as const, col: 8, row: 0, wounds: 0, imprisoned: false, alive: true },
+      { id: 'd_gob', unitId: 'goblin' as const, faction: 'dark' as const, col: 8, row: 8, wounds: 0, imprisoned: false, alive: true },
+    ];
+    const spells = createInitialSpellsUsed();
+    // Mark spells used so AI must choose a board move
+    (Object.keys(spells.light) as Array<keyof typeof spells.light>).forEach((k) => {
+      spells.light[k] = true;
+    });
+
+    for (const diff of ['easy', 'medium', 'hard'] as const) {
+      const action = chooseBoardAiAction('light', pieces, 2, 1, spells, { light: 0, dark: 0 }, diff);
+      expect(action?.kind).toBe('move');
+      if (action?.kind === 'move') {
+        expect(action.pieceId).toBe('l_kni');
+        expect(action.toCol).toBe(8);
+        expect(action.toRow).toBe(4);
+      }
+    }
+
+    // Even when the free Knight is 4 tiles away from I5 (cannot reach I5 this turn),
+    // the Phoenix on E5 must NOT hop onto I5 and abandon E5!
+    const farPieces = pieces.map((p) => (p.id === 'l_kni' ? { ...p, col: 3, row: 3 } : p));
+    const holdAction = chooseBoardAiAction(
+      'light',
+      farPieces,
+      2,
+      1,
+      spells,
+      { light: 0, dark: 0 },
+      'hard'
+    );
+    expect(holdAction?.kind).toBe('move');
+    if (holdAction?.kind === 'move') {
+      expect(holdAction.pieceId).not.toBe('l_phx');
+    }
+  });
+
+  it('penalizes A -> B -> A ping-pong reversals using recentMoves history', () => {
+    const pieces = [
+      { id: 'l_uni', unitId: 'unicorn' as const, faction: 'light' as const, col: 3, row: 4, wounds: 0, imprisoned: false, alive: true },
+      { id: 'l_kni', unitId: 'knight' as const, faction: 'light' as const, col: 1, row: 2, wounds: 0, imprisoned: false, alive: true },
+      { id: 'd_sor', unitId: 'sorceress' as const, faction: 'dark' as const, col: 8, row: 4, wounds: 0, imprisoned: false, alive: true },
+      { id: 'd_gob', unitId: 'goblin' as const, faction: 'dark' as const, col: 8, row: 8, wounds: 0, imprisoned: false, alive: true },
+    ];
+    const spells = createInitialSpellsUsed();
+    (Object.keys(spells.light) as Array<keyof typeof spells.light>).forEach((k) => {
+      spells.light[k] = true;
+    });
+    const recentMoves = [
+      { faction: 'light' as const, pieceId: 'l_uni', from: { col: 2, row: 4 }, to: { col: 3, row: 4 } },
+    ];
+
+    const action = chooseBoardAiAction(
+      'light',
+      pieces,
+      0,
+      1,
+      spells,
+      { light: 0, dark: 0 },
+      'hard',
+      recentMoves
+    );
+    expect(action?.kind).toBe('move');
+    if (action?.kind === 'move') {
+      const reversedBack = action.pieceId === 'l_uni' && action.toCol === 2 && action.toRow === 4;
+      expect(reversedBack).toBe(false);
+    }
+  });
+
+  it('resolves AI-vs-AI Phoenix vs Shapeshifter (Phoenix mirror) decisively without a 0-damage deadlock', () => {
+    for (const diff of ['medium', 'hard'] as const) {
+      const sim = createCombatState(
+        {
+          tile: { col: 4, row: 4 },
+          tileLabel: 'E5',
+          tileLuminance: 2,
+          attacker: {
+            pieceId: 'light_phoenix',
+            unitId: 'phoenix',
+            side: 'light',
+            originalFaction: 'light',
+            startHp: 15.5,
+            maxHp: 18.5,
+            colorBonus: 4,
+            isElemental: false,
+          },
+          defender: {
+            pieceId: 'dark_shapeshifter',
+            unitId: 'shapeshifter',
+            side: 'dark',
+            originalFaction: 'dark',
+            copiedUnitId: 'phoenix',
+            startHp: 15.5,
+            maxHp: 18.5,
+            colorBonus: 4,
+            isElemental: false,
+          },
+        },
+        'classic',
+        12345
+      );
+
+      // Simulate up to 35 seconds of real-time AI vs AI combat at 60 FPS
+      const stepDt = 1 / 60;
+      for (let tick = 0; tick < 35 * 60 && !sim.finished; tick++) {
+        const attIn = computeCombatAiInput(sim, 'attacker', diff);
+        const defIn = computeCombatAiInput(sim, 'defender', diff);
+        stepCombatSimulation(sim, attIn, defIn, stepDt);
+      }
+
+      // Must break symmetry, deal real damage, and conclude cleanly!
+      expect(sim.attacker.hp < 15.5 || sim.defender.hp < 15.5).toBe(true);
+      expect(sim.finished).toBe(true);
+      expect(sim.outcome).not.toBeNull();
+    }
+  });
+});

@@ -1,0 +1,589 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { useArchonStore } from '../../game/store';
+import {
+  ARENA_HALF_SIZE,
+  CombatEvent,
+  CombatState,
+  createCombatState,
+  stepCombatSimulation,
+} from '../../game/combatSim';
+import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
+import { CombatOutcome, Difficulty, Faction } from '../../game/types';
+import { CombatFighterAnimState, PieceFigure } from './PieceModels';
+import { TrapsAndBarriers } from './TrapsAndBarriers';
+import { ProjectilesAndVFX } from './ProjectilesAndVFX';
+import { getArenaBiomeMeshes } from './arenaGeometryCache';
+import {
+  getArenaFloorTexture,
+  getPowerPointRuneTexture,
+  getStoneBumpTexture,
+} from './textures';
+import { soundManager } from '../../audio/sound';
+
+/**
+ * Lightweight single-draw-call ambient particles for the 3D Combat Arena
+ * (golden sun motes in Light, misty sparks in Mid, rising embers in Dark).
+ */
+const ArenaAmbientParticles: React.FC<{ biome: 'light' | 'mid' | 'dark'; count: number }> =
+  React.memo(({ biome, count }) => {
+    const pointsRef = useRef<THREE.Points>(null);
+
+    const geometry = useMemo(() => {
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const edgeSide = i % 4;
+        const spread = (Math.random() - 0.5) * 24;
+        const rim = 9.2 + Math.random() * 4.5;
+        positions[i * 3] =
+          edgeSide === 0 ? spread : edgeSide === 1 ? spread : edgeSide === 2 ? -rim : rim;
+        positions[i * 3 + 1] = 0.4 + Math.random() * 6.0;
+        positions[i * 3 + 2] =
+          edgeSide === 0 ? -rim : edgeSide === 1 ? rim : spread;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      return geo;
+    }, [count]);
+
+    useEffect(() => {
+      return () => {
+        geometry.dispose();
+      };
+    }, [geometry]);
+
+    useFrame((state) => {
+      if (!pointsRef.current) return;
+      const t = state.clock.elapsedTime;
+      pointsRef.current.rotation.y = t * (biome === 'dark' ? 0.05 : 0.03);
+      pointsRef.current.position.y = Math.sin(t * 0.8) * 0.32;
+    });
+
+    const color = biome === 'light' ? '#fde68a' : biome === 'mid' ? '#bae6fd' : '#ff6b35';
+
+    return (
+      <points ref={pointsRef} geometry={geometry}>
+        <pointsMaterial
+          color={color}
+          size={biome === 'dark' ? 0.14 : 0.11}
+          transparent
+          opacity={biome === 'dark' ? 0.72 : 0.5}
+          depthWrite={false}
+          sizeAttenuation
+        />
+      </points>
+    );
+  });
+
+export interface CombatHudSnapshot {
+  attackerHp: number;
+  attackerMaxHp: number;
+  attackerCooldownRatio: number;
+  attackerInvulnerable: boolean;
+  defenderHp: number;
+  defenderMaxHp: number;
+  defenderCooldownRatio: number;
+  defenderInvulnerable: boolean;
+  elapsed: number;
+  paused: boolean;
+  outcome: CombatOutcome | null;
+  countdownRemaining: number;
+  showFightBanner: boolean;
+}
+
+export type CombatAiFn = (
+  state: CombatState,
+  role: 'attacker' | 'defender',
+  difficulty: Difficulty
+) => CombatControlInput;
+
+interface CombatArenaSceneProps {
+  shakeRef: React.MutableRefObject<number>;
+  onHudUpdate: (snapshot: CombatHudSnapshot) => void;
+  onCombatEvents?: (events: CombatEvent[]) => void;
+  aiController?: CombatAiFn;
+  pausedExternal?: boolean;
+}
+
+function defaultFallbackAi(
+  state: CombatState,
+  role: 'attacker' | 'defender'
+): CombatControlInput {
+  const self = role === 'attacker' ? state.attacker : state.defender;
+  const opp = role === 'attacker' ? state.defender : state.attacker;
+  const dx = opp.x - self.x;
+  const dz = opp.z - self.z;
+  const dist = Math.max(0.01, Math.hypot(dx, dz));
+  const nx = dx / dist;
+  const nz = dz / dist;
+  const desiredDist = self.attackType === 'melee' ? 1.2 : 5.5;
+  const moveX = dist > desiredDist ? nx : -nx * 0.4;
+  const moveZ = dist > desiredDist ? nz : -nz * 0.4;
+  return {
+    moveX,
+    moveZ,
+    aimX: nx,
+    aimZ: nz,
+    fire: dist < (self.attackType === 'melee' ? 2.1 : 12),
+  };
+}
+
+/**
+ * High-performance 3D Combat Arena:
+ * - Zero React re-renders during combat (fighter anims & cooldown rings mutate refs in useFrame!)
+ * - Merged static biome architecture per material group (24 draw calls -> 3-4 draw calls!)
+ * - Preset-aware shadow maps & dynamic lights.
+ */
+export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
+  shakeRef,
+  onHudUpdate,
+  onCombatEvents,
+  aiController,
+  pausedExternal = false,
+}) => {
+  const combatSetup = useArchonStore((s) => s.combatSetup)!;
+  const arenaMode = useArchonStore((s) => s.arenaMode);
+  const gameMode = useArchonStore((s) => s.gameMode);
+  const difficulty = useArchonStore((s) => s.difficulty);
+  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
+  const resolveCombat = useArchonStore((s) => s.resolveCombat);
+  const isFactionAi = useArchonStore((s) => s.isFactionAi);
+
+  const { camera, pointer, raycaster } = useThree();
+
+  const combatRef = useRef<CombatState>(createCombatState(combatSetup, arenaMode));
+  const attackerMeshRef = useRef<THREE.Group>(null);
+  const defenderMeshRef = useRef<THREE.Group>(null);
+
+  // Zero-re-render mutable refs driving fighter weapon swings, walk legs, HP ring & GPU cooldown ring!
+  const attackerAnimRef = useRef<CombatFighterAnimState>({
+    attacking: false,
+    invulnerable: false,
+    cooldownRatio: 0,
+    hpRatio: combatSetup.attacker.startHp / Math.max(1, combatSetup.attacker.maxHp),
+    moveSpeed: 0,
+  });
+  const defenderAnimRef = useRef<CombatFighterAnimState>({
+    attacking: false,
+    invulnerable: false,
+    cooldownRatio: 0,
+    hpRatio: combatSetup.defender.startHp / Math.max(1, combatSetup.defender.maxHp),
+    moveSpeed: 0,
+  });
+  const prevAttPosRef = useRef<{ x: number; z: number }>({
+    x: combatRef.current.attacker.x,
+    z: combatRef.current.attacker.z,
+  });
+  const prevDefPosRef = useRef<{ x: number; z: number }>({
+    x: combatRef.current.defender.x,
+    z: combatRef.current.defender.z,
+  });
+  const countdownRef = useRef<number>(3.0);
+  const lastCountdownStepRef = useRef<number>(4);
+  const fightBannerTimerRef = useRef<number>(0);
+
+  const keysRef = useRef<Set<string>>(new Set());
+  const mouseFireRef = useRef(false);
+  const groundPlane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
+  const mouseWorldVec = useMemo(() => new THREE.Vector3(), []);
+
+  const hudTimerRef = useRef(0);
+  const finishTimerRef = useRef<number | null>(null);
+  const resolvedRef = useRef(false);
+
+  const biome: 'light' | 'mid' | 'dark' =
+    combatSetup.tileLuminance <= 1 ? 'light' : combatSetup.tileLuminance <= 3 ? 'mid' : 'dark';
+
+  const floorTex = useMemo(() => getArenaFloorTexture(biome), [biome]);
+  const stoneBump = useMemo(() => getStoneBumpTexture(), []);
+  const runeTex = useMemo(() => getPowerPointRuneTexture(), []);
+  const biomeArchitecture = useMemo(() => getArenaBiomeMeshes(biome), [biome]);
+  const moatMatRef = useRef<THREE.MeshStandardMaterial>(null);
+
+  // Keyboard & Mouse Listeners
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      keysRef.current.add(e.code);
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current.delete(e.code);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button === 0) mouseFireRef.current = true;
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) mouseFireRef.current = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
+  const readHumanInput = (
+    faction: Faction,
+    fighterX: number,
+    fighterZ: number
+  ): CombatControlInput => {
+    const keys = keysRef.current;
+    const isTwoPlayer = gameMode === '2p_local';
+    const isPlayer2 = isTwoPlayer && faction === 'dark';
+
+    let moveX = 0;
+    let moveZ = 0;
+    let fire = false;
+    let aimX: number | undefined;
+    let aimZ: number | undefined;
+
+    if (!isPlayer2) {
+      if (keys.has('KeyA') || (!isTwoPlayer && keys.has('ArrowLeft'))) moveX -= 1;
+      if (keys.has('KeyD') || (!isTwoPlayer && keys.has('ArrowRight'))) moveX += 1;
+      if (keys.has('KeyW') || (!isTwoPlayer && keys.has('ArrowUp'))) moveZ -= 1;
+      if (keys.has('KeyS') || (!isTwoPlayer && keys.has('ArrowDown'))) moveZ += 1;
+      fire =
+        keys.has('Space') ||
+        keys.has('KeyF') ||
+        (!isTwoPlayer && mouseFireRef.current);
+
+      if (!isTwoPlayer && mouseFireRef.current) {
+        raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(groundPlane, mouseWorldVec)) {
+          aimX = mouseWorldVec.x - fighterX;
+          aimZ = mouseWorldVec.z - fighterZ;
+        }
+      }
+    } else {
+      if (keys.has('ArrowLeft')) moveX -= 1;
+      if (keys.has('ArrowRight')) moveX += 1;
+      if (keys.has('ArrowUp')) moveZ -= 1;
+      if (keys.has('ArrowDown')) moveZ += 1;
+      fire = keys.has('Enter') || keys.has('KeyM') || keys.has('Numpad0');
+    }
+
+    const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
+    const gp = pollGamepadCombatInput(gpSlot);
+    if (gp) {
+      if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
+        moveX = gp.moveX;
+        moveZ = gp.moveZ;
+      }
+      if (gp.aimX !== undefined && gp.aimZ !== undefined) {
+        aimX = gp.aimX;
+        aimZ = gp.aimZ;
+      }
+      if (gp.fire) fire = true;
+    }
+
+    return { moveX, moveZ, aimX, aimZ, fire };
+  };
+
+  useFrame((state, delta) => {
+    const sim = combatRef.current;
+    const dt = Math.min(delta, 0.05);
+    sim.paused = pausedExternal;
+
+    if (moatMatRef.current && biome === 'dark') {
+      moatMatRef.current.emissiveIntensity = 1.2 + Math.sin(state.clock.elapsedTime * 2.1) * 0.35;
+    }
+
+    let forceHudPush = false;
+
+    if (!sim.finished && !sim.paused) {
+      if (countdownRef.current > 0) {
+        const currentStep = Math.ceil(countdownRef.current);
+        if (currentStep !== lastCountdownStepRef.current) {
+          lastCountdownStepRef.current = currentStep;
+          soundManager.playCountdownTick(false);
+          forceHudPush = true;
+        }
+        countdownRef.current = Math.max(0, countdownRef.current - dt);
+        if (countdownRef.current === 0) {
+          lastCountdownStepRef.current = 0;
+          fightBannerTimerRef.current = 0.65;
+          soundManager.playCountdownTick(true);
+          forceHudPush = true;
+        }
+      } else {
+        if (fightBannerTimerRef.current > 0) {
+          fightBannerTimerRef.current = Math.max(0, fightBannerTimerRef.current - dt);
+          if (fightBannerTimerRef.current === 0) {
+            forceHudPush = true;
+          }
+        }
+
+        const aiFn = aiController ?? defaultFallbackAi;
+
+        const attIsAi = isFactionAi(sim.attacker.originalFaction);
+        const defIsAi = isFactionAi(sim.defender.originalFaction);
+
+        const attInput = attIsAi
+          ? aiFn(sim, 'attacker', difficulty)
+          : readHumanInput(sim.attacker.originalFaction, sim.attacker.x, sim.attacker.z);
+
+        const defInput = defIsAi
+          ? aiFn(sim, 'defender', difficulty)
+          : readHumanInput(sim.defender.originalFaction, sim.defender.x, sim.defender.z);
+
+        const events = stepCombatSimulation(sim, attInput, defInput, delta);
+        if (events.length > 0 && onCombatEvents) {
+          onCombatEvents(events);
+        }
+      }
+    }
+
+    if (sim.shakeIntensity > 0) {
+      shakeRef.current = Math.max(shakeRef.current, sim.shakeIntensity);
+      sim.shakeIntensity = Math.max(0, sim.shakeIntensity - delta * 3.5);
+    }
+
+    // Update 3D fighter transforms & visual animation refs directly at 60 FPS (0 React re-renders!)
+    const a = sim.attacker;
+    const d = sim.defender;
+
+    const attDispSpeed =
+      dt > 0.0001 && a.hp > 0 && countdownRef.current <= 0 && !sim.paused
+        ? Math.hypot(a.x - prevAttPosRef.current.x, a.z - prevAttPosRef.current.z) / dt
+        : 0;
+    const defDispSpeed =
+      dt > 0.0001 && d.hp > 0 && countdownRef.current <= 0 && !sim.paused
+        ? Math.hypot(d.x - prevDefPosRef.current.x, d.z - prevDefPosRef.current.z) / dt
+        : 0;
+    prevAttPosRef.current.x = a.x;
+    prevAttPosRef.current.z = a.z;
+    prevDefPosRef.current.x = d.x;
+    prevDefPosRef.current.z = d.z;
+
+    if (attackerMeshRef.current) {
+      attackerMeshRef.current.position.set(a.x, a.hp <= 0 ? -0.35 : 0, a.z);
+      attackerMeshRef.current.rotation.y = Math.atan2(a.facingX, a.facingZ);
+      attackerMeshRef.current.rotation.x = a.hp <= 0 ? Math.PI / 2 : 0;
+    }
+    if (defenderMeshRef.current) {
+      defenderMeshRef.current.position.set(d.x, d.hp <= 0 ? -0.35 : 0, d.z);
+      defenderMeshRef.current.rotation.y = Math.atan2(d.facingX, d.facingZ);
+      defenderMeshRef.current.rotation.x = d.hp <= 0 ? Math.PI / 2 : 0;
+    }
+
+    const attCd = Math.min(1, a.cooldown / Math.max(0.01, a.cooldownDuration));
+    const defCd = Math.min(1, d.cooldown / Math.max(0.01, d.cooldownDuration));
+
+    attackerAnimRef.current.attacking = a.attackAnimTimer > 0;
+    attackerAnimRef.current.invulnerable = a.invulnerableTimer > 0;
+    attackerAnimRef.current.cooldownRatio = attCd;
+    attackerAnimRef.current.hpRatio = Math.max(0, a.hp / Math.max(1, a.maxHp));
+    attackerAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
+      attackerAnimRef.current.moveSpeed,
+      Math.min(1.5, attDispSpeed / 5.4),
+      Math.min(1, dt * 16)
+    );
+
+    defenderAnimRef.current.attacking = d.attackAnimTimer > 0;
+    defenderAnimRef.current.invulnerable = d.invulnerableTimer > 0;
+    defenderAnimRef.current.cooldownRatio = defCd;
+    defenderAnimRef.current.hpRatio = Math.max(0, d.hp / Math.max(1, d.maxHp));
+    defenderAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
+      defenderAnimRef.current.moveSpeed,
+      Math.min(1.5, defDispSpeed / 5.4),
+      Math.min(1, dt * 16)
+    );
+
+    // Push lightweight HUD snapshot at ~16 Hz (outside Canvas subtree!)
+    hudTimerRef.current += delta;
+    if (forceHudPush || hudTimerRef.current >= 0.06 || sim.finished) {
+      hudTimerRef.current = 0;
+      onHudUpdate({
+        attackerHp: a.hp,
+        attackerMaxHp: a.maxHp,
+        attackerCooldownRatio: attCd,
+        attackerInvulnerable: a.invulnerableTimer > 0,
+        defenderHp: d.hp,
+        defenderMaxHp: d.maxHp,
+        defenderCooldownRatio: defCd,
+        defenderInvulnerable: d.invulnerableTimer > 0,
+        elapsed: sim.elapsed,
+        paused: sim.paused,
+        outcome: sim.outcome,
+        countdownRemaining: countdownRef.current,
+        showFightBanner: fightBannerTimerRef.current > 0,
+      });
+    }
+
+    if (sim.finished && sim.outcome && !resolvedRef.current) {
+      if (finishTimerRef.current === null) {
+        finishTimerRef.current = performance.now();
+      } else if (performance.now() - finishTimerRef.current >= 1500) {
+        resolvedRef.current = true;
+        resolveCombat(sim.outcome);
+      }
+    }
+  });
+
+  const bgColors = { light: '#283652', mid: '#171c26', dark: '#140812' };
+  const sim = combatRef.current;
+
+  return (
+    <group>
+      <color attach="background" args={[bgColors[biome]]} />
+      <fog attach="fog" args={[bgColors[biome], 32, 62]} />
+
+      {/* Biome-specific Lighting (optimized PointLights for Performance preset) */}
+      <ambientLight
+        intensity={biome === 'light' ? 0.8 : biome === 'mid' ? 0.72 : 0.72}
+        color={biome === 'light' ? '#fff7e0' : biome === 'mid' ? '#dce5f0' : '#d8ccf0'}
+      />
+      <hemisphereLight
+        args={[
+          biome === 'light' ? '#fff8e7' : '#e2e8f0',
+          biome === 'dark' ? '#3d334c' : '#475569',
+          biome === 'light' ? 0.35 : 0.48,
+        ]}
+      />
+      <directionalLight
+        position={biome === 'light' ? [-8, 18, 10] : [6, 15, 8]}
+        intensity={biome === 'light' ? 1.8 : biome === 'mid' ? 1.45 : 1.45}
+        color={biome === 'light' ? '#fff4d2' : biome === 'mid' ? '#e2ecf8' : '#ffe0cc'}
+        castShadow={graphicsQuality === 'high'}
+        shadow-mapSize={graphicsQuality === 'high' ? [1024, 1024] : [512, 512]}
+        shadow-camera-left={-12}
+        shadow-camera-right={12}
+        shadow-camera-top={12}
+        shadow-camera-bottom={-12}
+      />
+
+      {graphicsQuality === 'high' && biome === 'dark' && (
+        <>
+          <pointLight position={[-9.5, 4.2, -9.5]} intensity={2.6} distance={18} color="#ff4500" />
+          <pointLight position={[9.5, 4.2, -9.5]} intensity={2.6} distance={18} color="#ef4444" />
+          <pointLight position={[0, 4.6, -9.2]} intensity={2.2} distance={16} color="#ff6b2b" />
+        </>
+      )}
+      {graphicsQuality === 'high' && biome === 'light' && (
+        <>
+          <pointLight position={[0, 7.5, -2]} intensity={1.3} distance={24} color="#fef08a" />
+          <pointLight position={[-9.5, 4.4, -9.5]} intensity={1.5} distance={16} color="#fbbf24" />
+          <pointLight position={[9.5, 4.4, -9.5]} intensity={1.5} distance={16} color="#fbbf24" />
+        </>
+      )}
+      {graphicsQuality === 'high' && biome === 'mid' && (
+        <>
+          <pointLight position={[-9.5, 4.2, -9.5]} intensity={1.6} distance={16} color="#38bdf8" />
+          <pointLight position={[9.5, 4.2, -9.5]} intensity={1.6} distance={16} color="#a855f7" />
+        </>
+      )}
+
+      {/* Arena Floor with Subtle Chiseled Stone Bump Map */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow position={[0, 0, 0]}>
+        <planeGeometry args={[ARENA_HALF_SIZE * 2 + 0.8, ARENA_HALF_SIZE * 2 + 0.8]} />
+        <meshStandardMaterial
+          map={floorTex}
+          bumpMap={stoneBump}
+          bumpScale={0.032}
+          roughness={biome === 'light' ? 0.34 : biome === 'mid' ? 0.7 : 0.64}
+          metalness={0.09}
+        />
+      </mesh>
+
+      {/* Engraved Center Battle Medallion & Subtle Fighter Spawn Runes */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.006, 0]}>
+        <planeGeometry args={[4.4, 4.4]} />
+        <meshBasicMaterial
+          map={runeTex}
+          color={biome === 'light' ? '#d9a441' : biome === 'mid' ? '#7dd3fc' : '#f43f5e'}
+          transparent
+          opacity={biome === 'light' ? 0.28 : 0.24}
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.2, 0.007, 0]}>
+        <planeGeometry args={[2.3, 2.3]} />
+        <meshBasicMaterial
+          map={runeTex}
+          color="#fbbf24"
+          transparent
+          opacity={0.28}
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6.2, 0.007, 0]}>
+        <planeGeometry args={[2.3, 2.3]} />
+        <meshBasicMaterial
+          map={runeTex}
+          color="#f43f5e"
+          transparent
+          opacity={0.28}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Outer Magma Moat / Sunlit Courtyard */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]}>
+        <planeGeometry args={[52, 52]} />
+        <meshStandardMaterial
+          ref={moatMatRef}
+          color={biome === 'dark' ? '#6e1606' : biome === 'light' ? '#d4c7ae' : '#18202b'}
+          emissive={biome === 'dark' ? '#ff3d00' : '#000000'}
+          emissiveIntensity={biome === 'dark' ? 1.35 : 0}
+          roughness={0.85}
+        />
+      </mesh>
+
+      {/* Merged Biome Architecture: Fortified Walls, Buttresses, North Archway, Towers & Braziers in 4-5 Draw Calls! */}
+      <group>
+        {biomeArchitecture.map((entry, idx) => (
+          <mesh
+            key={idx}
+            geometry={entry.geometry}
+            material={entry.material}
+            castShadow={entry.castShadow}
+            receiveShadow={entry.receiveShadow}
+            dispose={null}
+          />
+        ))}
+      </group>
+
+      {/* Atmospheric Biome Perimeter Motes / Embers */}
+      {graphicsQuality === 'high' && <ArenaAmbientParticles biome={biome} count={65} />}
+
+      {/* Phasing Barriers & Enhanced 3D Arena Traps */}
+      <TrapsAndBarriers combatRef={combatRef} biome={biome} />
+
+      {/* Cached Projectiles, AoE Rings, Slashes & Single-Draw-Call Instanced Sparks */}
+      <ProjectilesAndVFX combatRef={combatRef} />
+
+      {/* Attacker 3D Fighter (Zero React Re-Renders via combatAnimRef!) */}
+      <group ref={attackerMeshRef} position={[sim.attacker.x, 0, sim.attacker.z]}>
+        <PieceFigure
+          unitId={sim.attacker.effectiveUnitId}
+          side={sim.attacker.side}
+          showPedestal={false}
+          scale={1.32}
+          mimicShimmer={sim.attacker.isShapeshifter}
+          combatAnimRef={attackerAnimRef}
+        />
+      </group>
+
+      {/* Defender 3D Fighter (Zero React Re-Renders via combatAnimRef!) */}
+      <group ref={defenderMeshRef} position={[sim.defender.x, 0, sim.defender.z]}>
+        <PieceFigure
+          unitId={sim.defender.effectiveUnitId}
+          side={sim.defender.side}
+          showPedestal={false}
+          scale={1.32}
+          mimicShimmer={sim.defender.isShapeshifter}
+          combatAnimRef={defenderAnimRef}
+        />
+      </group>
+    </group>
+  );
+};

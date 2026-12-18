@@ -1,0 +1,475 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { Side, UnitTypeId } from '../../game/types';
+import {
+  createRadialProgressMaterial,
+  getPedestalPrototype,
+  getPiecePrototype,
+  getSharedImprisonCage,
+  getSharedInvulnShield,
+  getSharedPedestalShadow,
+  getSharedRingGeometries,
+  MergedMeshEntry,
+} from './pieceGeometryCache';
+
+export interface CombatFighterAnimState {
+  attacking: boolean;
+  invulnerable: boolean;
+  cooldownRatio: number; // 0 (ready) .. 1 (cooling)
+  hpRatio: number; // 0 .. 1 live combat HP
+  moveSpeed: number; // 0 .. 1.5 normalized ground movement speed
+}
+
+export interface PieceFigureProps {
+  unitId: UnitTypeId;
+  side: Side;
+  hpRatio?: number; // 0..1 for pedestal HP ring
+  selected?: boolean;
+  imprisoned?: boolean;
+  isAttacking?: boolean;
+  isInvulnerable?: boolean;
+  mimicShimmer?: boolean;
+  showPedestal?: boolean;
+  scale?: number;
+  cooldownRatio?: number; // 0 (ready) .. 1 (cooling)
+  /** Optional mutable ref for zero-re-render combat animations (wings, weapon, invuln, cooldown). */
+  combatAnimRef?: React.MutableRefObject<CombatFighterAnimState>;
+}
+
+const MergedMeshList: React.FC<{ meshes: MergedMeshEntry[] }> = React.memo(({ meshes }) => (
+  <>
+    {meshes.map((entry, idx) => (
+      <mesh
+        key={idx}
+        geometry={entry.geometry}
+        material={entry.material}
+        castShadow={entry.castShadow}
+        receiveShadow={entry.receiveShadow}
+        dispose={null}
+      />
+    ))}
+  </>
+));
+
+const LIGHT_CD_READY = new THREE.Color('#fde047');
+const DARK_CD_READY = new THREE.Color('#f43f5e');
+const ELEM_CD_READY = new THREE.Color('#38bdf8');
+const CD_COOLING = new THREE.Color('#94a3b8');
+
+/**
+ * High-performance tabletop-miniature piece using centrally cached merged prototypes
+ * (shared across all instances of a unit type, with dispose={null} on all shared GPU resources).
+ */
+export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
+  ({
+    unitId,
+    side,
+    hpRatio = 1,
+    selected = false,
+    imprisoned = false,
+    isAttacking = false,
+    isInvulnerable = false,
+    mimicShimmer = false,
+    showPedestal = true,
+    scale = 1,
+    cooldownRatio,
+    combatAnimRef,
+  }) => {
+    const rootRef = useRef<THREE.Group>(null);
+    const leftWingRef = useRef<THREE.Group>(null);
+    const rightWingRef = useRef<THREE.Group>(null);
+    const leftLegRef = useRef<THREE.Group>(null);
+    const rightLegRef = useRef<THREE.Group>(null);
+    const backLeftLegRef = useRef<THREE.Group>(null);
+    const backRightLegRef = useRef<THREE.Group>(null);
+    const weaponRef = useRef<THREE.Group>(null);
+    const runeRef = useRef<THREE.Group>(null);
+    const rune2Ref = useRef<THREE.Group>(null);
+    const capeRef = useRef<THREE.Group>(null);
+    const spinRef = useRef<THREE.Group>(null);
+    const outerSpinRef = useRef<THREE.Group>(null);
+    const cageRef = useRef<THREE.Mesh>(null);
+    const invulnMeshRef = useRef<THREE.Mesh>(null);
+    const arenaHpGroupRef = useRef<THREE.Group>(null);
+    const walkPhaseRef = useRef<number>(0);
+
+    const proto = useMemo(
+      () => getPiecePrototype(unitId, mimicShimmer, showPedestal),
+      [unitId, mimicShimmer, showPedestal]
+    );
+    const pedestal = useMemo(
+      () => (showPedestal ? getPedestalPrototype(side) : null),
+      [showPedestal, side]
+    );
+    const rings = useMemo(() => getSharedRingGeometries(), []);
+    const pedestalShadow = useMemo(
+      () => (showPedestal ? getSharedPedestalShadow() : null),
+      [showPedestal]
+    );
+    const imprisonCage = useMemo(
+      () => (imprisoned ? getSharedImprisonCage() : null),
+      [imprisoned]
+    );
+    const invulnShield = useMemo(() => getSharedInvulnShield(), []);
+
+    // Per-piece lightweight shader material for 3D HP ring (board pedestal OR combat arena!)
+    const hasHpRing = showPedestal || combatAnimRef !== undefined;
+    const hpMat = useMemo(
+      () => (hasHpRing ? createRadialProgressMaterial('#22c55e', 1, 0.96) : null),
+      [hasHpRing]
+    );
+
+    // Per-combatant lightweight shader material for 3D Cooldown ring (updated in useFrame!)
+    const hasCooldownRing = cooldownRatio !== undefined || combatAnimRef !== undefined;
+    const cdMat = useMemo(
+      () => (hasCooldownRing ? createRadialProgressMaterial('#fde047', 1, 0.92) : null),
+      [hasCooldownRing]
+    );
+
+    const selectionMat = useMemo(() => {
+      if (!selected) return null;
+      return new THREE.MeshBasicMaterial({
+        color: side === 'light' ? '#fde047' : '#fb7185',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+    }, [selected, side]);
+
+    useEffect(() => {
+      return () => {
+        hpMat?.dispose();
+        cdMat?.dispose();
+      };
+    }, [hpMat, cdMat]);
+
+    useEffect(() => {
+      return () => {
+        selectionMat?.dispose();
+      };
+    }, [selectionMat]);
+
+    // Update HP Ring uniform cleanly when hpRatio changes
+    useEffect(() => {
+      if (!hpMat) return;
+      const clamped = Math.max(0.02, Math.min(1, hpRatio));
+      hpMat.uniforms.uProgress.value = clamped;
+      hpMat.uniforms.uColor.value.set(
+        clamped > 0.6 ? '#22c55e' : clamped > 0.3 ? '#f59e0b' : '#ef4444'
+      );
+    }, [hpMat, hpRatio]);
+
+    const readyColor =
+      side === 'light' ? LIGHT_CD_READY : side === 'dark' ? DARK_CD_READY : ELEM_CD_READY;
+
+    useFrame((state, delta) => {
+      const t = state.clock.elapsedTime;
+      const dt = Math.min(delta, 0.05);
+      const attacking = combatAnimRef ? combatAnimRef.current.attacking : isAttacking;
+      const invuln = combatAnimRef ? combatAnimRef.current.invulnerable : isInvulnerable;
+      const moveSpeed = combatAnimRef ? combatAnimRef.current.moveSpeed : 0;
+
+      if (moveSpeed > 0.04) {
+        walkPhaseRef.current += dt * (7.5 + Math.min(1.5, moveSpeed) * 6.5);
+      }
+
+      const walkPhase = walkPhaseRef.current;
+      const walkFactor = moveSpeed > 0.04 ? Math.min(1, moveSpeed) : 0;
+
+      if (rootRef.current) {
+        if (proto.floats) {
+          rootRef.current.position.y = 0.2 + Math.sin(t * 2.85) * 0.075;
+          rootRef.current.rotation.z = THREE.MathUtils.lerp(rootRef.current.rotation.z, 0, dt * 8);
+        } else if (walkFactor > 0) {
+          const strideBob = Math.abs(Math.sin(walkPhase)) * 0.052 * walkFactor;
+          rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, strideBob, dt * 14);
+          rootRef.current.rotation.z = THREE.MathUtils.lerp(
+            rootRef.current.rotation.z,
+            Math.sin(walkPhase) * 0.045 * walkFactor,
+            dt * 12
+          );
+        } else {
+          rootRef.current.position.y = Math.sin(t * 2.2) * 0.015;
+          rootRef.current.rotation.z = THREE.MathUtils.lerp(rootRef.current.rotation.z, 0, dt * 10);
+        }
+      }
+
+      if (leftLegRef.current && rightLegRef.current) {
+        const isQuadruped = Boolean(backLeftLegRef.current && backRightLegRef.current);
+        const swingAmp = walkFactor * (isQuadruped ? 0.52 : 0.62);
+        const targetL = walkFactor > 0 ? Math.sin(walkPhase) * swingAmp : 0;
+        const targetR = walkFactor > 0 ? -Math.sin(walkPhase) * swingAmp : 0;
+        const lerpRate = Math.min(1, dt * (walkFactor > 0 ? 18 : 10));
+
+        leftLegRef.current.rotation.x = THREE.MathUtils.lerp(
+          leftLegRef.current.rotation.x,
+          targetL,
+          lerpRate
+        );
+        rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
+          rightLegRef.current.rotation.x,
+          targetR,
+          lerpRate
+        );
+        if (backLeftLegRef.current && backRightLegRef.current) {
+          // Diagonal trot/gallop gait: FL + BR move together, FR + BL move together
+          backRightLegRef.current.rotation.x = THREE.MathUtils.lerp(
+            backRightLegRef.current.rotation.x,
+            targetL,
+            lerpRate
+          );
+          backLeftLegRef.current.rotation.x = THREE.MathUtils.lerp(
+            backLeftLegRef.current.rotation.x,
+            targetR,
+            lerpRate
+          );
+        }
+      }
+
+      if (leftWingRef.current && rightWingRef.current) {
+        const flap = Math.sin(t * (attacking ? 12 : 4.2)) * 0.26;
+        leftWingRef.current.rotation.y = 0.27 + flap;
+        rightWingRef.current.rotation.y = -0.27 - flap;
+        leftWingRef.current.rotation.z = 0.11 + flap * 0.32;
+        rightWingRef.current.rotation.z = -0.11 - flap * 0.32;
+      }
+
+      if (weaponRef.current) {
+        const baseRotX = proto.weapon?.rotation?.[0] ?? 0;
+        weaponRef.current.rotation.x = attacking ? baseRotX + Math.sin(t * 24) * 0.72 : baseRotX;
+      }
+
+      if (runeRef.current) {
+        runeRef.current.rotation.y = side === 'dark' ? -t * 1.3 : t * 1.25;
+        runeRef.current.rotation.z = Math.sin(t * 1.1) * 0.18;
+      }
+
+      if (rune2Ref.current) {
+        rune2Ref.current.rotation.x = t * 1.5;
+        rune2Ref.current.rotation.z = t * 1.1;
+      }
+
+      if (capeRef.current) {
+        capeRef.current.rotation.x = 0.1 + Math.sin(t * 2.4) * 0.045;
+      }
+
+      if (spinRef.current) {
+        spinRef.current.rotation.y = t * (unitId === 'elem_air' ? 3.6 : 1.4);
+      }
+
+      if (outerSpinRef.current) {
+        outerSpinRef.current.rotation.y = -t * (unitId === 'elem_air' ? 2.2 : 0.9);
+      }
+
+      if (cageRef.current) {
+        cageRef.current.rotation.y = t * 0.75;
+      }
+
+      if (invulnMeshRef.current) {
+        invulnMeshRef.current.visible = invuln;
+        if (invuln) {
+          invulnMeshRef.current.rotation.y = t * 2.2;
+        }
+      }
+
+      if (hpMat && combatAnimRef) {
+        const ratio = Math.max(0, Math.min(1, combatAnimRef.current.hpRatio));
+        if (arenaHpGroupRef.current) {
+          arenaHpGroupRef.current.visible = ratio > 0.001;
+        }
+        hpMat.uniforms.uProgress.value = ratio <= 0.001 ? 0 : Math.max(0.02, ratio);
+        hpMat.uniforms.uColor.value.set(
+          ratio > 0.6 ? '#22c55e' : ratio > 0.3 ? '#f59e0b' : '#ef4444'
+        );
+      }
+
+      if (cdMat) {
+        const cd = combatAnimRef ? combatAnimRef.current.cooldownRatio : cooldownRatio ?? 0;
+        cdMat.uniforms.uProgress.value = Math.max(0.03, 1 - cd);
+        const ready = cd <= 0.015;
+        cdMat.uniforms.uColor.value.copy(ready ? readyColor : CD_COOLING);
+        cdMat.uniforms.uOpacity.value = ready ? 0.92 : 0.45;
+      }
+    });
+
+    return (
+      <group scale={scale}>
+        {/* Soft Ground Contact Shadow Disc (replaces heavy per-frame ContactShadows FBO pass) */}
+        {showPedestal && pedestalShadow && (
+          <mesh
+            geometry={pedestalShadow.geometry}
+            material={pedestalShadow.material}
+            position={[0, 0.004, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+        )}
+
+        {/* Ornate Cached Pedestal (shared across all pieces of each faction) */}
+        {showPedestal && pedestal && (
+          <group position={[0, 0.055, 0]}>
+            <MergedMeshList meshes={pedestal.baseMeshes} />
+            <mesh
+              geometry={pedestal.rimGeometry}
+              material={selected ? pedestal.selectedRimMaterial : pedestal.rimMaterial}
+              position={[0, 0.05, 0]}
+              dispose={null}
+            />
+            {hpMat && (
+              <mesh
+                geometry={rings.hpRingGeo}
+                material={hpMat}
+                position={[0, 0.064, 0]}
+                rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+                dispose={null}
+              />
+            )}
+          </group>
+        )}
+
+        {/* GPU Shader Combat Cooldown Ring */}
+        {cdMat && (
+          <mesh
+            geometry={rings.cdRingGeo}
+            material={cdMat}
+            position={[0, 0.04, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+        )}
+
+        {/* GPU Shader Combat Arena HP Ring (outer ring around fighter, 0 React re-renders!) */}
+        {!showPedestal && hpMat && combatAnimRef && (
+          <group ref={arenaHpGroupRef}>
+            <mesh
+              geometry={rings.arenaHpRingGeo}
+              material={rings.arenaHpTrackMat}
+              position={[0, 0.032, 0]}
+              rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              dispose={null}
+            />
+            <mesh
+              geometry={rings.arenaHpRingGeo}
+              material={hpMat}
+              position={[0, 0.038, 0]}
+              rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              dispose={null}
+            />
+          </group>
+        )}
+
+        {/* Selection Beacon */}
+        {selected && selectionMat && (
+          <mesh
+            geometry={rings.selectionRingGeo}
+            material={selectionMat}
+            position={[0, 0.03, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+        )}
+
+        {/* Cached High-Detail Unit Prototype with Preserved Animated Sub-Groups */}
+        <group position={[0, showPedestal ? 0.11 : 0.04, 0]}>
+          <group ref={rootRef}>
+            <MergedMeshList meshes={proto.staticMeshes} />
+
+            {proto.leftWing && (
+              <group ref={leftWingRef} position={proto.leftWing.pivot} rotation={proto.leftWing.rotation}>
+                <MergedMeshList meshes={proto.leftWing.meshes} />
+              </group>
+            )}
+            {proto.rightWing && (
+              <group ref={rightWingRef} position={proto.rightWing.pivot} rotation={proto.rightWing.rotation}>
+                <MergedMeshList meshes={proto.rightWing.meshes} />
+              </group>
+            )}
+            {proto.leftLeg && (
+              <group ref={leftLegRef} position={proto.leftLeg.pivot} rotation={proto.leftLeg.rotation}>
+                <MergedMeshList meshes={proto.leftLeg.meshes} />
+              </group>
+            )}
+            {proto.rightLeg && (
+              <group ref={rightLegRef} position={proto.rightLeg.pivot} rotation={proto.rightLeg.rotation}>
+                <MergedMeshList meshes={proto.rightLeg.meshes} />
+              </group>
+            )}
+            {proto.backLeftLeg && (
+              <group
+                ref={backLeftLegRef}
+                position={proto.backLeftLeg.pivot}
+                rotation={proto.backLeftLeg.rotation}
+              >
+                <MergedMeshList meshes={proto.backLeftLeg.meshes} />
+              </group>
+            )}
+            {proto.backRightLeg && (
+              <group
+                ref={backRightLegRef}
+                position={proto.backRightLeg.pivot}
+                rotation={proto.backRightLeg.rotation}
+              >
+                <MergedMeshList meshes={proto.backRightLeg.meshes} />
+              </group>
+            )}
+            {proto.weapon && (
+              <group ref={weaponRef} position={proto.weapon.pivot} rotation={proto.weapon.rotation}>
+                <MergedMeshList meshes={proto.weapon.meshes} />
+              </group>
+            )}
+            {proto.cape && (
+              <group ref={capeRef} position={proto.cape.pivot} rotation={proto.cape.rotation}>
+                <MergedMeshList meshes={proto.cape.meshes} />
+              </group>
+            )}
+            {proto.rune && (
+              <group ref={runeRef} position={proto.rune.pivot} rotation={proto.rune.rotation}>
+                <MergedMeshList meshes={proto.rune.meshes} />
+              </group>
+            )}
+            {proto.rune2 && (
+              <group ref={rune2Ref} position={proto.rune2.pivot} rotation={proto.rune2.rotation}>
+                <MergedMeshList meshes={proto.rune2.meshes} />
+              </group>
+            )}
+            {proto.spin && (
+              <group ref={spinRef} position={proto.spin.pivot} rotation={proto.spin.rotation}>
+                <MergedMeshList meshes={proto.spin.meshes} />
+              </group>
+            )}
+            {proto.outerSpin && (
+              <group ref={outerSpinRef} position={proto.outerSpin.pivot} rotation={proto.outerSpin.rotation}>
+                <MergedMeshList meshes={proto.outerSpin.meshes} />
+              </group>
+            )}
+          </group>
+        </group>
+
+        {/* Phoenix Invulnerability Shield (toggled via ref for 0 React re-renders in combat!) */}
+        {(isInvulnerable || combatAnimRef !== undefined) && (
+          <mesh
+            ref={invulnMeshRef}
+            visible={isInvulnerable}
+            geometry={invulnShield.geometry}
+            material={invulnShield.material}
+            position={[0, 0.65, 0]}
+            dispose={null}
+          />
+        )}
+
+        {/* Merged Single-Draw-Call Imprison Energy Cage */}
+        {imprisoned && imprisonCage && (
+          <mesh
+            ref={cageRef}
+            geometry={imprisonCage.geometry}
+            material={imprisonCage.material}
+            position={[0, 0.62, 0]}
+            dispose={null}
+          />
+        )}
+      </group>
+    );
+  }
+);

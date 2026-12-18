@@ -1,0 +1,728 @@
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import { useArchonStore } from '../../game/store';
+import { getPieceCombatHp, getTile } from '../../game/board';
+import { virtualCursorRuntime } from '../../game/gamepad';
+import { BOARD_SIZE, BoardPiece, COL_LABELS, Coord, PieceMoveAnimation } from '../../game/types';
+import { BoardTilesInstanced, boardToWorld, TILE_STEP } from './BoardTile';
+import { PieceFigure } from './PieceModels';
+import { getBoardFrameMeshes } from './arenaGeometryCache';
+import { getCoordinateStripTexture } from './textures';
+
+const BOARD_RAYCAST_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const PIECE_HIT_HALF_XZ = 0.42;
+const PIECE_HIT_HEIGHT = 1.45;
+const BOARD_HALF_EXTENT = (BOARD_SIZE * TILE_STEP) / 2;
+
+const HOVER_YELLOW = new THREE.Color('#fde047');
+const HOVER_ORANGE = new THREE.Color('#ff7a00');
+const HOVER_RED = new THREE.Color('#ff2424');
+
+/**
+ * Pure raycast helper mapping a 3D ray to a board coordinate { col, row }.
+ * Tests living 3D piece bounding boxes first (so tall figures can be hovered/clicked
+ * accurately from any rotated camera angle), then falls back to the y=0 board plane.
+ */
+export function pickBoardTileFromRay(
+  ray: THREE.Ray,
+  pieces: readonly BoardPiece[],
+  outHit: THREE.Vector3,
+  tempBox: THREE.Box3
+): Coord | null {
+  let closestDistSq = Infinity;
+  let hitPieceCoord: Coord | null = null;
+
+  for (let i = 0; i < pieces.length; i++) {
+    const p = pieces[i];
+    if (!p.alive) continue;
+    const [wx, , wz] = boardToWorld(p.col, p.row);
+    tempBox.min.set(wx - PIECE_HIT_HALF_XZ, 0, wz - PIECE_HIT_HALF_XZ);
+    tempBox.max.set(wx + PIECE_HIT_HALF_XZ, PIECE_HIT_HEIGHT, wz + PIECE_HIT_HALF_XZ);
+    const hit = ray.intersectBox(tempBox, outHit);
+    if (hit) {
+      const distSq = ray.origin.distanceToSquared(hit);
+      if (distSq < closestDistSq) {
+        closestDistSq = distSq;
+        hitPieceCoord = { col: p.col, row: p.row };
+      }
+    }
+  }
+
+  if (hitPieceCoord) return hitPieceCoord;
+
+  const planeHit = ray.intersectPlane(BOARD_RAYCAST_PLANE, outHit);
+  if (!planeHit) return null;
+
+  if (Math.abs(planeHit.x) > BOARD_HALF_EXTENT || Math.abs(planeHit.z) > BOARD_HALF_EXTENT) {
+    return null;
+  }
+
+  const col = Math.round(planeHit.x / TILE_STEP + 4);
+  const row = Math.round(planeHit.z / TILE_STEP + 4);
+  if (col < 0 || col >= BOARD_SIZE || row < 0 || row >= BOARD_SIZE) {
+    return null;
+  }
+  return { col, row };
+}
+
+/**
+ * Zero-re-render raycaster projecting the virtual gamepad magic-circle cursor onto the 3D board.
+ */
+const BoardGamepadRaycaster: React.FC = () => {
+  const { camera, gl } = useThree();
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const ndcRef = useRef(new THREE.Vector2());
+  const hitVecRef = useRef(new THREE.Vector3());
+  const tempBoxRef = useRef(new THREE.Box3());
+
+  useFrame(() => {
+    if (!virtualCursorRuntime.active || !virtualCursorRuntime.overCanvas) return;
+
+    const st = useArchonStore.getState();
+    if (st.phase !== 'board' && st.phase !== 'spell_target') {
+      virtualCursorRuntime.hoveredBoardTile = null;
+      return;
+    }
+
+    const rect = gl.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    ndcRef.current.set(
+      ((virtualCursorRuntime.x - rect.left) / rect.width) * 2 - 1,
+      -((virtualCursorRuntime.y - rect.top) / rect.height) * 2 + 1
+    );
+    raycasterRef.current.setFromCamera(ndcRef.current, camera);
+
+    const tile = pickBoardTileFromRay(
+      raycasterRef.current.ray,
+      st.pieces,
+      hitVecRef.current,
+      tempBoxRef.current
+    );
+
+    virtualCursorRuntime.hoveredBoardTile = tile;
+
+    const prev = st.hoveredTile;
+    const changed =
+      (tile === null) !== (prev === null) ||
+      (tile !== null && prev !== null && (tile.col !== prev.col || tile.row !== prev.row));
+
+    if (changed) {
+      st.setHoveredTile(tile);
+    }
+  });
+
+  return null;
+};
+
+/**
+ * Ambient floating mystical motes around the diorama board.
+ */
+const AmbientParticles: React.FC<{ count: number; luminancePhase: number }> = React.memo(
+  ({ count, luminancePhase }) => {
+    const pointsRef = useRef<THREE.Points>(null);
+
+    const geometry = useMemo(() => {
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 16;
+        positions[i * 3 + 1] = 0.4 + Math.random() * 6.5;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 16;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      return geo;
+    }, [count]);
+
+    useEffect(() => {
+      return () => {
+        geometry.dispose();
+      };
+    }, [geometry]);
+
+    useFrame((state) => {
+      if (!pointsRef.current) return;
+      pointsRef.current.rotation.y = state.clock.elapsedTime * 0.04;
+      pointsRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.5) * 0.18;
+    });
+
+    const color = luminancePhase <= 2 ? '#f5d98e' : '#c084fc';
+
+    return (
+      <points ref={pointsRef} geometry={geometry}>
+        <pointsMaterial
+          color={color}
+          size={0.075}
+          transparent
+          opacity={0.55}
+          depthWrite={false}
+          sizeAttenuation
+        />
+      </points>
+    );
+  }
+);
+
+/**
+ * Isolated highlight rings for hover, selection, reachable & spell target tiles.
+ * Subscribes independently so moving the mouse or gamepad magic circle over the board
+ * causes ZERO re-renders of the 81 board tiles or 36 pieces!
+ */
+const BoardHighlights: React.FC = () => {
+  const hoveredTile = useArchonStore((s) => s.hoveredTile);
+  const reachableTiles = useArchonStore((s) => s.reachableTiles);
+  const validSpellCoords = useArchonStore((s) => s.validSpellCoords);
+  const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
+  const pieces = useArchonStore((s) => s.pieces);
+
+  const pulseGroupRef = useRef<THREE.Group>(null);
+  const hoverCoreRef = useRef<THREE.Mesh>(null);
+  const hoverGlowRef = useRef<THREE.Mesh>(null);
+  const hoverUpperRef = useRef<THREE.Mesh>(null);
+  const hoverLightRef = useRef<THREE.PointLight>(null);
+  const hoverColorScratch = useRef(new THREE.Color());
+
+  const resources = useMemo(() => {
+    const targetRingGeo = new THREE.RingGeometry(0.31, 0.45, 28);
+    const hoverContrastGeo = new THREE.RingGeometry(0.36, 0.55, 4);
+    const hoverCoreGeo = new THREE.RingGeometry(0.38, 0.525, 4);
+    const hoverGlowGeo = new THREE.RingGeometry(0.25, 0.65, 4);
+    const hoverUpperGeo = new THREE.RingGeometry(0.415, 0.495, 4);
+    const reachMat = new THREE.MeshBasicMaterial({
+      color: '#34d399',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const attackMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const spellMat = new THREE.MeshBasicMaterial({
+      color: '#c084fc',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const selectMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hoverContrastMat = new THREE.MeshBasicMaterial({
+      color: '#140805',
+      transparent: true,
+      opacity: 0.64,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hoverCoreMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.98,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const hoverGlowMat = new THREE.MeshBasicMaterial({
+      color: '#ff7a00',
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const hoverUpperMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    return {
+      targetRingGeo,
+      hoverContrastGeo,
+      hoverCoreGeo,
+      hoverGlowGeo,
+      hoverUpperGeo,
+      reachMat,
+      attackMat,
+      spellMat,
+      selectMat,
+      hoverContrastMat,
+      hoverCoreMat,
+      hoverGlowMat,
+      hoverUpperMat,
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      resources.targetRingGeo.dispose();
+      resources.hoverContrastGeo.dispose();
+      resources.hoverCoreGeo.dispose();
+      resources.hoverGlowGeo.dispose();
+      resources.hoverUpperGeo.dispose();
+      resources.reachMat.dispose();
+      resources.attackMat.dispose();
+      resources.spellMat.dispose();
+      resources.selectMat.dispose();
+      resources.hoverContrastMat.dispose();
+      resources.hoverCoreMat.dispose();
+      resources.hoverGlowMat.dispose();
+      resources.hoverUpperMat.dispose();
+    };
+  }, [resources]);
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    if (pulseGroupRef.current) {
+      const pulse = 1 + Math.sin(t * 4.5) * 0.045;
+      for (const child of pulseGroupRef.current.children) {
+        child.scale.set(pulse, pulse, 1);
+      }
+    }
+
+    // Pulsing high-visibility Yellow -> Orange -> Red glow for the hovered tile diamond
+    const colorWave = (Math.sin(t * 2.5) + 1) * 0.5;
+    const c = hoverColorScratch.current;
+    if (colorWave <= 0.5) {
+      c.lerpColors(HOVER_YELLOW, HOVER_ORANGE, colorWave * 2);
+    } else {
+      c.lerpColors(HOVER_ORANGE, HOVER_RED, (colorWave - 0.5) * 2);
+    }
+
+    const glowPulse = (Math.sin(t * 5.2) + 1) * 0.5;
+    resources.hoverCoreMat.color.copy(c);
+    resources.hoverGlowMat.color.copy(c);
+    resources.hoverGlowMat.opacity = 0.38 + glowPulse * 0.42;
+    resources.hoverUpperMat.color.copy(c).lerp(HOVER_YELLOW, 0.3);
+    resources.hoverUpperMat.opacity = 0.65 + glowPulse * 0.35;
+
+    if (hoverCoreRef.current) {
+      const s = 1 + glowPulse * 0.055;
+      hoverCoreRef.current.scale.set(s, s, 1);
+    }
+    if (hoverGlowRef.current) {
+      const s = 1.02 + glowPulse * 0.13;
+      hoverGlowRef.current.scale.set(s, s, 1);
+    }
+    if (hoverUpperRef.current) {
+      const s = 1 + glowPulse * 0.07;
+      hoverUpperRef.current.scale.set(s, s, 1);
+      hoverUpperRef.current.position.y = 0.044 + glowPulse * 0.018;
+    }
+    if (hoverLightRef.current) {
+      hoverLightRef.current.color.copy(c);
+      hoverLightRef.current.intensity = 1.6 + glowPulse * 1.5;
+    }
+  });
+
+  const selectedPiece = useMemo(
+    () => (selectedPieceId ? pieces.find((p) => p.id === selectedPieceId) : undefined),
+    [pieces, selectedPieceId]
+  );
+
+  return (
+    <group>
+      <group ref={pulseGroupRef}>
+        {selectedPiece && (
+          <mesh
+            geometry={resources.targetRingGeo}
+            material={resources.selectMat}
+            position={[
+              boardToWorld(selectedPiece.col, selectedPiece.row)[0],
+              0.015,
+              boardToWorld(selectedPiece.col, selectedPiece.row)[2],
+            ]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+        )}
+        {reachableTiles.map((r) => {
+          const [x, , z] = boardToWorld(r.col, r.row);
+          return (
+            <mesh
+              key={`reach_${r.col}_${r.row}`}
+              geometry={resources.targetRingGeo}
+              material={r.isAttack ? resources.attackMat : resources.reachMat}
+              position={[x, 0.015, z]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              dispose={null}
+            />
+          );
+        })}
+        {validSpellCoords.map((c) => {
+          const [x, , z] = boardToWorld(c.col, c.row);
+          return (
+            <mesh
+              key={`spell_${c.col}_${c.row}`}
+              geometry={resources.targetRingGeo}
+              material={resources.spellMat}
+              position={[x, 0.016, z]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              dispose={null}
+            />
+          );
+        })}
+      </group>
+
+      {hoveredTile && (
+        <group
+          position={[
+            boardToWorld(hoveredTile.col, hoveredTile.row)[0],
+            0,
+            boardToWorld(hoveredTile.col, hoveredTile.row)[2],
+          ]}
+        >
+          {/* Dark contrast backing rim so diamond pops sharply even on bright white marble */}
+          <mesh
+            geometry={resources.hoverContrastGeo}
+            material={resources.hoverContrastMat}
+            position={[0, 0.017, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+          {/* Wide additive pulsing outer glow aura */}
+          <mesh
+            ref={hoverGlowRef}
+            geometry={resources.hoverGlowGeo}
+            material={resources.hoverGlowMat}
+            position={[0, 0.022, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+          {/* Bold vivid Yellow -> Orange -> Red core diamond */}
+          <mesh
+            ref={hoverCoreRef}
+            geometry={resources.hoverCoreGeo}
+            material={resources.hoverCoreMat}
+            position={[0, 0.026, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+          {/* Elevated glowing holographic inner diamond rim */}
+          <mesh
+            ref={hoverUpperRef}
+            geometry={resources.hoverUpperGeo}
+            material={resources.hoverUpperMat}
+            position={[0, 0.045, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            dispose={null}
+          />
+          {/* Dynamic colored glow illuminating the hovered tile & standing unit */}
+          <pointLight
+            ref={hoverLightRef}
+            position={[0, 0.55, 0]}
+            color="#ff7a00"
+            intensity={2.2}
+            distance={2.8}
+            decay={2}
+          />
+        </group>
+      )}
+    </group>
+  );
+};
+
+/**
+ * Single animated board piece wrapper handling smooth glide along BFS paths or teleport fade.
+ */
+const AnimatedBoardPiece: React.FC<{
+  piece: BoardPiece;
+  hpRatio: number;
+  selected: boolean;
+  moveAnimation: PieceMoveAnimation | null;
+  onSelect: (col: number, row: number) => void;
+  onHover: (col: number, row: number) => void;
+}> = React.memo(({ piece, hpRatio, selected, moveAnimation, onSelect, onHover }) => {
+  const groupRef = useRef<THREE.Group>(null);
+  const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
+
+  useFrame(() => {
+    if (!groupRef.current) return;
+
+    if (moveAnimation && moveAnimation.pieceId === piece.id && moveAnimation.path.length >= 2) {
+      const elapsed = performance.now() - moveAnimation.startedAt;
+      const t = Math.max(0, Math.min(1, elapsed / moveAnimation.durationMs));
+      if (t < 1) {
+        if (moveAnimation.isTeleport) {
+          const from = moveAnimation.path[0];
+          const to = moveAnimation.path[moveAnimation.path.length - 1];
+          const [fx, , fz] = boardToWorld(from.col, from.row);
+          const [tx, , tz] = boardToWorld(to.col, to.row);
+          if (t < 0.5) {
+            const p = t * 2;
+            groupRef.current.position.set(fx, p * 0.9, fz);
+            const s = Math.max(0.05, 1 - p);
+            groupRef.current.scale.set(s, 1 + p * 0.8, s);
+          } else {
+            const p = (t - 0.5) * 2;
+            groupRef.current.position.set(tx, (1 - p) * 0.9, tz);
+            const s = Math.max(0.05, p);
+            groupRef.current.scale.set(s, 1 + (1 - p) * 0.8, s);
+          }
+          return;
+        }
+
+        const segs = moveAnimation.path.length - 1;
+        const scaled = t * segs;
+        const segIdx = Math.min(segs - 1, Math.floor(scaled));
+        const localT = scaled - segIdx;
+        const a = moveAnimation.path[segIdx];
+        const b = moveAnimation.path[segIdx + 1];
+        const [ax, , az] = boardToWorld(a.col, a.row);
+        const [bx, , bz] = boardToWorld(b.col, b.row);
+        const x = THREE.MathUtils.lerp(ax, bx, localT);
+        const z = THREE.MathUtils.lerp(az, bz, localT);
+        const arcY = Math.sin(localT * Math.PI) * 0.22;
+        groupRef.current.position.set(x, arcY, z);
+        groupRef.current.scale.set(1, 1, 1);
+        return;
+      }
+    }
+
+    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, 0.28);
+    groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, targetZ, 0.28);
+    groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, 0, 0.25);
+    groupRef.current.scale.set(1, 1, 1);
+  });
+
+  const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
+
+  return (
+    <group
+      ref={groupRef}
+      position={[targetX, 0, targetZ]}
+      rotation={[0, facingY, 0]}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(piece.col, piece.row);
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        onHover(piece.col, piece.row);
+      }}
+    >
+      <PieceFigure
+        unitId={piece.unitId}
+        side={piece.faction}
+        hpRatio={hpRatio}
+        selected={selected}
+        imprisoned={piece.imprisoned}
+        showPedestal
+        scale={0.88}
+      />
+    </group>
+  );
+});
+
+/**
+ * Engraved board coordinate strips (4 draw calls & 2 textures instead of 36 draw calls & 18 textures!).
+ */
+const BoardCoordinates: React.FC = React.memo(() => {
+  const resources = useMemo(() => {
+    const stripLength = BOARD_SIZE * TILE_STEP;
+    const stripGeo = new THREE.PlaneGeometry(stripLength, 0.5);
+    const colsTex = getCoordinateStripTexture(COL_LABELS, 'cols');
+    const rowsTex = getCoordinateStripTexture(
+      Array.from({ length: BOARD_SIZE }, (_, i) => String(i + 1)),
+      'rows'
+    );
+    const colsMat = new THREE.MeshBasicMaterial({
+      map: colsTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const rowsMat = new THREE.MeshBasicMaterial({
+      map: rowsTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    return { stripGeo, colsMat, rowsMat };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      resources.stripGeo.dispose();
+      resources.colsMat.dispose();
+      resources.rowsMat.dispose();
+    };
+  }, [resources]);
+
+  const edgeOffset = 5.26;
+
+  return (
+    <group position={[0, 0.03, 0]}>
+      <mesh
+        geometry={resources.stripGeo}
+        material={resources.colsMat}
+        position={[0, 0, edgeOffset]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        dispose={null}
+      />
+      <mesh
+        geometry={resources.stripGeo}
+        material={resources.colsMat}
+        position={[0, 0, -edgeOffset]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        dispose={null}
+      />
+      <mesh
+        geometry={resources.stripGeo}
+        material={resources.rowsMat}
+        position={[-edgeOffset, 0, 0]}
+        rotation={[-Math.PI / 2, 0, -Math.PI / 2]}
+        dispose={null}
+      />
+      <mesh
+        geometry={resources.stripGeo}
+        material={resources.rowsMat}
+        position={[edgeOffset, 0, 0]}
+        rotation={[-Math.PI / 2, 0, -Math.PI / 2]}
+        dispose={null}
+      />
+    </group>
+  );
+});
+
+/**
+ * Centrally cached merged board pedestal frame & 4 corner pillars (reduces 11 draw calls -> 4 draw calls, 0 allocations on remount).
+ */
+const BoardFrame: React.FC = React.memo(() => {
+  const frameMeshes = useMemo(() => getBoardFrameMeshes(), []);
+
+  return (
+    <group>
+      {frameMeshes.map((m, idx) => (
+        <mesh
+          key={idx}
+          geometry={m.geometry}
+          material={m.material}
+          castShadow={m.castShadow}
+          receiveShadow={m.receiveShadow}
+          dispose={null}
+        />
+      ))}
+    </group>
+  );
+});
+
+export const BoardScene: React.FC = () => {
+  // Narrow Zustand selectors — NO hoveredTile/gamepadCursor subscription here!
+  const pieces = useArchonStore((s) => s.pieces);
+  const luminancePhase = useArchonStore((s) => s.luminancePhase);
+  const homePpDrain = useArchonStore((s) => s.homePpDrain);
+  const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
+  const moveAnimation = useArchonStore((s) => s.moveAnimation);
+  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
+  const selectTile = useArchonStore((s) => s.selectTile);
+  const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
+
+  // Stable callbacks preserve React.memo across all 36 AnimatedBoardPiece instances
+  const handleHover = useCallback(
+    (col: number, row: number) => {
+      const cur = useArchonStore.getState().hoveredTile;
+      if (cur && cur.col === col && cur.row === row) return;
+      setHoveredTile({ col, row });
+    },
+    [setHoveredTile]
+  );
+
+  const livingPieces = useMemo(() => pieces.filter((p) => p.alive), [pieces]);
+
+  const lightIntensity = 1.05 - (luminancePhase / 5) * 0.25;
+  const ambientColor = luminancePhase <= 2 ? '#e6dcc8' : '#9c89b8';
+
+  return (
+    <group>
+      {/* Dramatic Diorama Lighting */}
+      <color attach="background" args={['#09080f']} />
+      <fog attach="fog" args={['#09080f', 16, 36]} />
+
+      <ambientLight intensity={0.48} color={ambientColor} />
+      <hemisphereLight args={['#f5ebd6', '#1c1228', 0.45]} />
+
+      {/* Warm Light-side key light */}
+      <directionalLight
+        position={[-9, 14, 7]}
+        intensity={lightIntensity * 1.45}
+        color="#fff3d6"
+        castShadow={graphicsQuality === 'high'}
+        shadow-mapSize={graphicsQuality === 'high' ? [1024, 1024] : [512, 512]}
+        shadow-camera-near={1}
+        shadow-camera-far={34}
+        shadow-camera-left={-8}
+        shadow-camera-right={8}
+        shadow-camera-top={8}
+        shadow-camera-bottom={-8}
+      />
+
+      {/* Cool/Crimson Dark-side rim light */}
+      <directionalLight position={[10, 9, -8]} intensity={0.75} color="#b86bff" />
+      {graphicsQuality === 'high' && (
+        <>
+          <pointLight position={[-5, 2.8, 0]} intensity={1.1} distance={10} color="#fbbf24" />
+          <pointLight position={[5, 2.8, 0]} intensity={1.1} distance={10} color="#e11d48" />
+        </>
+      )}
+
+      {/* Merged Board Pedestal Frame & Corner Pillars */}
+      <BoardFrame />
+
+      {/* 4 Engraved Coordinate Strips (A-I, 1-9) */}
+      <BoardCoordinates />
+
+      {/* All 81 Board Tiles (3 InstancedMeshes) + 5 PP Runes + 20 PP Prisms (1 InstancedMesh) */}
+      <BoardTilesInstanced
+        luminancePhase={luminancePhase}
+        onSelect={selectTile}
+        onHover={handleHover}
+      />
+
+      {/* Isolated Board Highlights (Hover / Selection / Reachable / Spells) */}
+      <BoardHighlights />
+
+      {/* Virtual Gamepad Magic Circle -> 3D Board Raycaster */}
+      <BoardGamepadRaycaster />
+
+      {/* 3D Pieces (sharing cached merged prototypes!) */}
+      <group>
+        {livingPieces.map((piece) => {
+          const tile = getTile(piece.col, piece.row);
+          const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
+          const hpRatio = hp.startHp / Math.max(1, hp.maxHp);
+
+          return (
+            <AnimatedBoardPiece
+              key={piece.id}
+              piece={piece}
+              hpRatio={hpRatio}
+              selected={piece.id === selectedPieceId}
+              moveAnimation={moveAnimation}
+              onSelect={selectTile}
+              onHover={handleHover}
+            />
+          );
+        })}
+      </group>
+
+      {/* Ambient Floating Particles */}
+      <AmbientParticles
+        count={graphicsQuality === 'high' ? 110 : 35}
+        luminancePhase={luminancePhase}
+      />
+    </group>
+  );
+};
