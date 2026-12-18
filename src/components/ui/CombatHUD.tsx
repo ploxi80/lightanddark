@@ -18,6 +18,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   connectedGamepads = [],
 }) => {
   const phase = useArchonStore((s) => s.phase);
+  const renderMode = useArchonStore((s) => s.renderMode);
   const combatSetup = useArchonStore((s) => s.combatSetup);
   const arenaMode = useArchonStore((s) => s.arenaMode);
   const gameMode = useArchonStore((s) => s.gameMode);
@@ -63,16 +64,38 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
   const suddenDeathPercent = Math.round(suddenDeathProgress * 100);
   const elapsedSec = snapshot?.elapsed ?? 0;
   const showSuddenDeathBanner =
-    suddenDeathActive && elapsedSec >= 30 && elapsedSec < 32.8;
+    suddenDeathActive && elapsedSec >= 30 && elapsedSec < 32.4;
+  const suddenDeathBannerAlpha = showSuddenDeathBanner
+    ? elapsedSec < 30.22
+      ? Math.max(0, Math.min(1, (elapsedSec - 30) / 0.22))
+      : elapsedSec > 31.9
+      ? Math.max(0, Math.min(1, (32.4 - elapsedSec) / 0.5))
+      : 1
+    : 0;
+  const is2D = renderMode === '2d';
   const suddenDeathCountdownSec =
     suddenDeathEnabled && !suddenDeathActive && elapsedSec >= 20
       ? Math.max(1, Math.ceil(30 - elapsedSec))
       : null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
-      {/* Top Dual Combat Health Bars */}
-      <div className="flex flex-col gap-2">
+    <>
+      {/* Subtle Screen-Edge Ember Glow on Sudden Death Start (0% center obstruction) */}
+      {!paused && !outcome && countdownNum === 0 && showSuddenDeathBanner && (
+        <div
+          className="pointer-events-none fixed inset-0 z-10 sudden-death-edge-pulse"
+          style={{
+            opacity: suddenDeathBannerAlpha,
+            background:
+              'radial-gradient(ellipse at center, transparent 62%, rgba(234, 88, 12, 0.2) 86%, rgba(220, 38, 38, 0.42) 100%)',
+            boxShadow: 'inset 0 0 42px rgba(249, 115, 22, 0.34)',
+          }}
+        />
+      )}
+
+      <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
+        {/* Top Dual Combat Health Bars */}
+        <div className="relative flex flex-col gap-2">
         <div className="flex items-start justify-between gap-3">
           {/* LEFT (Light / Light-controlled Elemental) */}
           <div className="pointer-events-auto flex-1 max-w-md panel-light rounded-2xl p-3">
@@ -200,6 +223,45 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Slim Semi-Transparent Sudden Death Top Alert (no blur, extra compact in 2D, never blocks arena center) */}
+        {!paused && !outcome && countdownNum === 0 && showSuddenDeathBanner && (
+          <div
+            className="pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-30 flex justify-center w-max max-w-[92vw]"
+            style={{ opacity: suddenDeathBannerAlpha }}
+          >
+            <div
+              className={`rounded-full border text-center transition-opacity ${
+                is2D
+                  ? 'px-3 py-0.5 border-orange-400/55 bg-red-950/30 shadow-[0_0_14px_rgba(249,115,22,0.35)]'
+                  : 'px-4 py-1 border-orange-400/60 bg-red-950/38 shadow-[0_0_18px_rgba(249,115,22,0.42)]'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-center gap-1.5 whitespace-nowrap font-display font-bold tracking-wider text-orange-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+                  is2D ? 'text-[11px] sm:text-xs' : 'text-xs sm:text-sm'
+                }`}
+              >
+                <span>🔥 SUDDEN DEATH</span>
+                <span className="text-orange-300/60">·</span>
+                <span
+                  className={`font-sans font-semibold tracking-normal text-amber-100/95 ${
+                    is2D ? 'text-[10px] sm:text-[11px]' : 'text-[11px] sm:text-xs'
+                  }`}
+                >
+                  Lava breitet sich aus (−1 HP/s)
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Mobile Sudden Death Badge (anchored under top bar instead of arena center) */}
+        {!paused && !outcome && suddenDeathActive && !showSuddenDeathBanner && (
+          <div className="pointer-events-none md:hidden absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-20 rounded-full border border-orange-400/55 bg-red-950/35 px-3 py-0.5 text-[10px] font-bold text-orange-200 whitespace-nowrap drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+            🔥 Sudden Death · {suddenDeathPercent}% Lava (−1 HP/s)
+          </div>
+        )}
       </div>
 
       {/* Center Countdown / Fight / KO / Pause Banner */}
@@ -220,28 +282,10 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
         </div>
       )}
 
-      {/* Compact Mobile Sudden Death Badge */}
-      {!paused && !outcome && suddenDeathActive && (
-        <div className="pointer-events-none md:hidden self-center panel-glass border-orange-400/70 rounded-full px-3.5 py-1 text-[11px] font-bold text-orange-200 shadow-lg animate-pulse">
-          🔥 Sudden Death · {suddenDeathPercent}% Lava (−1 HP/s)
-        </div>
-      )}
-
       {!paused && !outcome && countdownNum === 0 && showFightBanner && (
         <div className="pointer-events-none self-center panel-glass border-amber-300/80 rounded-2xl px-10 py-4 text-center shadow-2xl animate-pulse">
           <div className="font-display text-4xl font-black tracking-widest text-amber-200 drop-shadow-[0_0_16px_rgba(251,191,36,0.85)]">
             ⚔ KAMPF! ⚔
-          </div>
-        </div>
-      )}
-
-      {!paused && !outcome && countdownNum === 0 && showSuddenDeathBanner && (
-        <div className="pointer-events-none self-center panel-glass border-orange-400/85 bg-red-950/70 rounded-2xl px-8 py-3.5 text-center shadow-[0_0_32px_rgba(239,68,68,0.55)] animate-pulse">
-          <div className="font-display text-2xl sm:text-3xl font-black tracking-wider text-orange-200 drop-shadow-[0_0_14px_rgba(249,115,22,0.9)]">
-            🔥 ARENA SUDDEN DEATH 🔥
-          </div>
-          <div className="text-xs sm:text-sm font-semibold text-amber-100 mt-1">
-            Glühende Lava breitet sich aus! (−1 HP/Sek. auf Lava)
           </div>
         </div>
       )}
@@ -306,6 +350,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 };

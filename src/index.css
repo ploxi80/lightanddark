@@ -342,3 +342,18 @@
   transform-origin: 50% 100%;
   animation: vs-beam-rise 520ms ease-out forwards;
 }
+
+/* Subtle screen-edge ember pulse on Arena Sudden Death start */
+@keyframes sudden-death-edge-pulse {
+  0%,
+  100% {
+    filter: brightness(0.92);
+  }
+  50% {
+    filter: brightness(1.22);
+  }
+}
+
+.sudden-death-edge-pulse {
+  animation: sudden-death-edge-pulse 720ms ease-in-out infinite;
+}
