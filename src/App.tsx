@@ -18,6 +18,7 @@ import { Board2DView } from './components/twoD/Board2DView';
 import { CombatArena2DView } from './components/twoD/CombatArena2DView';
 import { MainMenu } from './components/ui/MainMenu';
 import { BoardHUD } from './components/ui/BoardHUD';
+import { CombatIntroOverlay } from './components/ui/CombatIntroOverlay';
 import { SpellPanel } from './components/ui/SpellPanel';
 import { CombatHUD } from './components/ui/CombatHUD';
 import { VictoryOverlay } from './components/ui/VictoryOverlay';
@@ -57,6 +58,7 @@ export default function App() {
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const renderMode = useArchonStore((s) => s.renderMode);
   const phase = useArchonStore((s) => s.phase);
+  const combatTransition = useArchonStore((s) => s.combatTransition);
   const enterCombatFromTransition = useArchonStore((s) => s.enterCombatFromTransition);
   const currentTurn = useArchonStore((s) => s.currentTurn);
   const gameMode = useArchonStore((s) => s.gameMode);
@@ -131,22 +133,55 @@ export default function App() {
     }
   }, [totalSpellsCast]);
 
+  // Single authoritative combat transition scheduler (3D & 2D synchronized with audio & VS overlay)
   useEffect(() => {
-    if (phase === 'transition') {
-      setCombatPaused(false);
-      hudSetterRef.current?.(null);
-      soundManager.playCombatStart();
-    }
-  }, [phase]);
+    if (phase !== 'transition') return;
+    setCombatPaused(false);
+    hudSetterRef.current?.(null);
 
-  // In 2D mode CameraRig is unmounted, so drive the 900ms Arena transition timer directly here
-  useEffect(() => {
-    if (renderMode !== '2d' || phase !== 'transition') return;
-    const timer = window.setTimeout(() => {
+    if (!combatTransition) {
+      soundManager.playSwordClash();
+      const fallbackTimer = window.setTimeout(() => {
+        enterCombatFromTransition();
+      }, 950);
+      return () => window.clearTimeout(fallbackTimer);
+    }
+
+    const now = performance.now();
+    const ascendDelay = Math.max(
+      0,
+      combatTransition.startedAt + combatTransition.approachDurationMs - now
+    );
+    const clashDelay = Math.max(
+      0,
+      combatTransition.startedAt +
+        combatTransition.approachDurationMs +
+        combatTransition.ascendDurationMs -
+        now
+    );
+    const doneDelay = Math.max(
+      0,
+      combatTransition.startedAt + combatTransition.totalDurationMs - now
+    );
+
+    const ascendTimer = window.setTimeout(() => {
+      soundManager.playCombatAscend();
+    }, ascendDelay);
+
+    const clashTimer = window.setTimeout(() => {
+      soundManager.playSwordClash();
+    }, clashDelay);
+
+    const doneTimer = window.setTimeout(() => {
       enterCombatFromTransition();
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [renderMode, phase, enterCombatFromTransition]);
+    }, doneDelay);
+
+    return () => {
+      window.clearTimeout(ascendTimer);
+      window.clearTimeout(clashTimer);
+      window.clearTimeout(doneTimer);
+    };
+  }, [phase, combatTransition, enterCombatFromTransition]);
 
   // Escape key closes open modals, cancels spell targeting, or toggles combat pause
   useEffect(() => {
@@ -308,14 +343,8 @@ export default function App() {
         <Board2DView />
       )}
 
-      {/* Kinematic Arena Transition Banner */}
-      {phase === 'transition' && (
-        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-black/25">
-          <div className="panel-glass border-amber-400/60 rounded-2xl px-8 py-4 font-display text-2xl font-bold text-amber-200 tracking-widest animate-pulse">
-            ⚔ BETRETE DIE ARENA ⚔
-          </div>
-        </div>
-      )}
+      {/* Cinematic Combat Intro Overlay ("VS" Showdown for both 3D & 2D modes) */}
+      <CombatIntroOverlay />
 
       {/* UI Overlays */}
       <MainMenu connectedGamepads={connectedGamepads} />

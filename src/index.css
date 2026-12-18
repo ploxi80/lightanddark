@@ -159,3 +159,186 @@
 .hover-diamond-2d-stroke {
   animation: hover-diamond-2d-color 2.4s ease-in-out infinite;
 }
+
+/* Cinematic Combat Intro ("VS" Showdown) Animations */
+@keyframes vs-slam {
+  0% {
+    opacity: 0;
+    transform: scale(2.65) rotate(-6deg);
+    filter: brightness(2.4) drop-shadow(0 0 28px rgba(254, 240, 138, 1));
+  }
+  42% {
+    opacity: 1;
+    transform: scale(0.92) rotate(1.5deg);
+    filter: brightness(1.4) drop-shadow(0 0 22px rgba(251, 191, 36, 0.95));
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.04) rotate(-0.5deg);
+    filter: brightness(1.15) drop-shadow(0 0 18px rgba(244, 63, 94, 0.85));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1) drop-shadow(0 0 14px rgba(251, 191, 36, 0.8));
+  }
+}
+
+@keyframes vs-slash-draw {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.08);
+  }
+  28% {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+  100% {
+    opacity: 0.72;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes vs-shockwave {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.55);
+  }
+}
+
+@keyframes vs-spark-burst {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--spark-x), var(--spark-y)) scale(0.15);
+  }
+}
+
+@keyframes vs-float-left {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+
+@keyframes vs-float-right {
+  0%,
+  100% {
+    transform: translateY(-4px);
+  }
+  50% {
+    transform: translateY(6px);
+  }
+}
+
+@keyframes vs-ascend-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(96px) scale(0.58);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+@keyframes vs-medallion-clash-left {
+  0% {
+    transform: translateX(0px) scale(1);
+  }
+  30% {
+    transform: translateX(18px) scale(1.08);
+  }
+  100% {
+    transform: translateX(0px) scale(1.03);
+  }
+}
+
+@keyframes vs-medallion-clash-right {
+  0% {
+    transform: translateX(0px) scale(1);
+  }
+  30% {
+    transform: translateX(-18px) scale(1.08);
+  }
+  100% {
+    transform: translateX(0px) scale(1.03);
+  }
+}
+
+@keyframes vs-nameplate-up {
+  0% {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+}
+
+@keyframes vs-beam-rise {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.15);
+  }
+  100% {
+    opacity: 0.72;
+    transform: scaleY(1);
+  }
+}
+
+.vs-slam-anim {
+  animation: vs-slam 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.vs-slash-anim {
+  animation: vs-slash-draw 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vs-shockwave-anim {
+  animation: vs-shockwave 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vs-spark-anim {
+  animation: vs-spark-burst 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vs-ascend-anim {
+  animation: vs-ascend-enter 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.vs-float-l {
+  animation: vs-float-left 2.2s ease-in-out infinite;
+}
+
+.vs-float-r {
+  animation: vs-float-right 2.2s ease-in-out infinite;
+}
+
+.vs-clash-l {
+  animation: vs-medallion-clash-left 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.vs-clash-r {
+  animation: vs-medallion-clash-right 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.vs-nameplate-anim {
+  animation: vs-nameplate-up 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.vs-beam-anim {
+  transform-origin: 50% 100%;
+  animation: vs-beam-rise 520ms ease-out forwards;
+}

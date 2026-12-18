@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useArchonStore } from '../../game/store';
 import { BOARD_MATRIX, getPieceCombatHp, getTile } from '../../game/board';
 import { BOARD_SIZE, COL_LABELS } from '../../game/types';
+import {
+  CombatTransitionStage,
+  getCombatantSideSlot,
+  sampleCombatTransition,
+} from '../../game/combatTransition';
 import { getUnitTokenDataUrl } from './unitArt2D';
 
 const SHIFT_TILE_GRADIENTS = [
@@ -31,72 +36,158 @@ export const Board2DView: React.FC = () => {
   const validSpellCoords = useArchonStore((s) => s.validSpellCoords);
   const hoveredTile = useArchonStore((s) => s.hoveredTile);
   const moveAnimation = useArchonStore((s) => s.moveAnimation);
+  const combatSetup = useArchonStore((s) => s.combatSetup);
+  const combatTransition = useArchonStore((s) => s.combatTransition);
   const selectTile = useArchonStore((s) => s.selectTile);
   const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
 
   const [animOverride, setAnimOverride] = useState<AnimatedPosState | null>(null);
+  const [transitionStage, setTransitionStage] = useState<CombatTransitionStage | null>(null);
   const rafRef = useRef<number>(0);
 
-  // Smooth walk-path & teleport animation loop for the active moving piece
+  // Smooth walk-path, teleport & combat-transition approach animation loop (never snaps attacker back!)
   useEffect(() => {
-    if (!moveAnimation || moveAnimation.path.length < 2) {
-      setAnimOverride(null);
-      return;
-    }
+    const inTransition = phase === 'transition' && combatSetup !== null && combatTransition !== null;
 
-    const tick = () => {
-      const elapsed = performance.now() - moveAnimation.startedAt;
-      const t = Math.max(0, Math.min(1, elapsed / moveAnimation.durationMs));
-      if (t >= 1) {
+    if (!inTransition) {
+      setTransitionStage(null);
+      if (!moveAnimation || moveAnimation.path.length < 2) {
         setAnimOverride(null);
         return;
       }
 
-      if (moveAnimation.isTeleport) {
-        const from = moveAnimation.path[0];
-        const to = moveAnimation.path[moveAnimation.path.length - 1];
-        if (t < 0.5) {
-          const p = t * 2;
-          setAnimOverride({
-            pieceId: moveAnimation.pieceId,
-            col: from.col,
-            row: from.row,
-            scale: Math.max(0.15, 1 - p * 0.85),
-            opacity: Math.max(0.15, 1 - p * 0.85),
-          });
+      const tickNormal = () => {
+        const elapsed = performance.now() - moveAnimation.startedAt;
+        const t = Math.max(0, Math.min(1, elapsed / moveAnimation.durationMs));
+        if (t >= 1) {
+          setAnimOverride(null);
+          return;
+        }
+
+        if (moveAnimation.isTeleport) {
+          const from = moveAnimation.path[0];
+          const to = moveAnimation.path[moveAnimation.path.length - 1];
+          if (t < 0.5) {
+            const p = t * 2;
+            setAnimOverride({
+              pieceId: moveAnimation.pieceId,
+              col: from.col,
+              row: from.row,
+              scale: Math.max(0.15, 1 - p * 0.85),
+              opacity: Math.max(0.15, 1 - p * 0.85),
+            });
+          } else {
+            const p = (t - 0.5) * 2;
+            setAnimOverride({
+              pieceId: moveAnimation.pieceId,
+              col: to.col,
+              row: to.row,
+              scale: 0.15 + p * 0.85,
+              opacity: 0.15 + p * 0.85,
+            });
+          }
         } else {
-          const p = (t - 0.5) * 2;
+          const segs = moveAnimation.path.length - 1;
+          const scaled = t * segs;
+          const segIdx = Math.min(segs - 1, Math.floor(scaled));
+          const localT = scaled - segIdx;
+          const a = moveAnimation.path[segIdx];
+          const b = moveAnimation.path[segIdx + 1];
+          const hop = Math.sin(localT * Math.PI) * 0.14;
           setAnimOverride({
             pieceId: moveAnimation.pieceId,
-            col: to.col,
-            row: to.row,
-            scale: 0.15 + p * 0.85,
-            opacity: 0.15 + p * 0.85,
+            col: a.col + (b.col - a.col) * localT,
+            row: a.row + (b.row - a.row) * localT,
+            scale: 1 + hop,
+            opacity: 1,
+          });
+        }
+
+        rafRef.current = window.requestAnimationFrame(tickNormal);
+      };
+
+      rafRef.current = window.requestAnimationFrame(tickNormal);
+      return () => window.cancelAnimationFrame(rafRef.current);
+    }
+
+    // Combat Transition Mode: attacker moves to defender and stays locked on target tile through ascend/clash
+    const attSlot = getCombatantSideSlot(combatSetup.attacker.originalFaction);
+    const targetCol = combatSetup.tile.col;
+    const targetRow = combatSetup.tile.row;
+    const arrivalCol = targetCol + attSlot * 0.28;
+    let lastStage: CombatTransitionStage | null = null;
+
+    const tickTransition = () => {
+      const sample = sampleCombatTransition(combatTransition, performance.now());
+      if (sample.stage !== lastStage) {
+        lastStage = sample.stage;
+        setTransitionStage(sample.stage);
+      }
+
+      if (!combatSetup.attacker.isElemental && moveAnimation && moveAnimation.path.length >= 2) {
+        if (sample.stage === 'approach') {
+          const t = sample.approachT;
+          if (moveAnimation.isTeleport) {
+            const from = moveAnimation.path[0];
+            if (t < 0.5) {
+              const p = t * 2;
+              setAnimOverride({
+                pieceId: moveAnimation.pieceId,
+                col: from.col,
+                row: from.row,
+                scale: Math.max(0.15, 1 - p * 0.85),
+                opacity: Math.max(0.15, 1 - p * 0.85),
+              });
+            } else {
+              const p = (t - 0.5) * 2;
+              setAnimOverride({
+                pieceId: moveAnimation.pieceId,
+                col: arrivalCol,
+                row: targetRow,
+                scale: 0.15 + p * 0.85,
+                opacity: 0.15 + p * 0.85,
+              });
+            }
+          } else {
+            const segs = moveAnimation.path.length - 1;
+            const scaled = t * segs;
+            const segIdx = Math.min(segs - 1, Math.floor(scaled));
+            const localT = scaled - segIdx;
+            const a = moveAnimation.path[segIdx];
+            const b = moveAnimation.path[segIdx + 1];
+            const destCol = segIdx === segs - 1 ? arrivalCol : b.col;
+            const hop = Math.sin(localT * Math.PI) * 0.14;
+            setAnimOverride({
+              pieceId: moveAnimation.pieceId,
+              col: a.col + (destCol - a.col) * localT,
+              row: a.row + (b.row - a.row) * localT,
+              scale: 1 + hop,
+              opacity: 1,
+            });
+          }
+        } else {
+          // Ascend & Clash: remain anchored at contested tile and lift smoothly into the 2D VS stage
+          const liftFade = Math.max(0, 1 - sample.ascendEased * 1.45);
+          setAnimOverride({
+            pieceId: moveAnimation.pieceId,
+            col: arrivalCol,
+            row: targetRow - sample.ascendEased * 0.45,
+            scale: 1 + sample.ascendEased * 0.35,
+            opacity: liftFade,
           });
         }
       } else {
-        const segs = moveAnimation.path.length - 1;
-        const scaled = t * segs;
-        const segIdx = Math.min(segs - 1, Math.floor(scaled));
-        const localT = scaled - segIdx;
-        const a = moveAnimation.path[segIdx];
-        const b = moveAnimation.path[segIdx + 1];
-        const hop = Math.sin(localT * Math.PI) * 0.14;
-        setAnimOverride({
-          pieceId: moveAnimation.pieceId,
-          col: a.col + (b.col - a.col) * localT,
-          row: a.row + (b.row - a.row) * localT,
-          scale: 1 + hop,
-          opacity: 1,
-        });
+        setAnimOverride(null);
       }
 
-      rafRef.current = window.requestAnimationFrame(tick);
+      if (!sample.isComplete) {
+        rafRef.current = window.requestAnimationFrame(tickTransition);
+      }
     };
 
-    rafRef.current = window.requestAnimationFrame(tick);
+    rafRef.current = window.requestAnimationFrame(tickTransition);
     return () => window.cancelAnimationFrame(rafRef.current);
-  }, [moveAnimation]);
+  }, [phase, moveAnimation, combatSetup, combatTransition]);
 
   const livingPieces = useMemo(() => pieces.filter((p) => p.alive), [pieces]);
 
@@ -123,6 +214,12 @@ export const Board2DView: React.FC = () => {
 
   const interactive = phase === 'board' || phase === 'spell_target';
   const clampedLum = Math.max(0, Math.min(5, luminancePhase));
+  const isTransitionAscend =
+    phase === 'transition' && (transitionStage === 'ascend' || transitionStage === 'clash');
+  const focusOrigin =
+    combatSetup !== null
+      ? `${((combatSetup.tile.col + 0.5) / BOARD_SIZE) * 100}% ${((combatSetup.tile.row + 0.5) / BOARD_SIZE) * 100}%`
+      : '50% 50%';
 
   return (
     <div
@@ -146,6 +243,9 @@ export const Board2DView: React.FC = () => {
           border: '2px solid rgba(214, 169, 68, 0.55)',
           boxShadow:
             '0 28px 70px rgba(0, 0, 0, 0.78), inset 0 0 0 1px rgba(254, 240, 138, 0.16), 0 0 42px rgba(214, 169, 68, 0.12)',
+          transformOrigin: focusOrigin,
+          transform: isTransitionAscend ? 'scale(1.13)' : undefined,
+          filter: isTransitionAscend ? 'brightness(0.45) blur(1.5px)' : undefined,
         }}
       >
         {/* 4 Glowing Corner Gems (Gold on Light side, Crimson on Dark side) */}
@@ -366,12 +466,62 @@ export const Board2DView: React.FC = () => {
 
           {/* 36 Animated Living Fantasy Unit Tokens Layer */}
           <div className="pointer-events-none absolute inset-0 z-10">
+            {/* Contested Tile Clash Halo during 2D Transition */}
+            {phase === 'transition' && combatSetup && (
+              <div
+                style={{
+                  left: `${(combatSetup.tile.col / BOARD_SIZE) * 100}%`,
+                  top: `${(combatSetup.tile.row / BOARD_SIZE) * 100}%`,
+                  width: `${100 / BOARD_SIZE}%`,
+                  height: `${100 / BOARD_SIZE}%`,
+                }}
+                className="absolute flex items-center justify-center z-20"
+              >
+                <span className="w-[88%] h-[88%] rounded-full border-[3px] border-amber-300/95 bg-amber-400/25 shadow-[0_0_24px_rgba(251,191,36,0.95),inset_0_0_16px_rgba(244,63,94,0.7)] animate-ping" />
+              </div>
+            )}
+
+            {/* Summoned Elemental Approach Materialization on 2D Board */}
+            {phase === 'transition' &&
+              combatSetup &&
+              combatSetup.attacker.isElemental &&
+              transitionStage === 'approach' && (
+                <div
+                  style={{
+                    left: `${((combatSetup.tile.col + getCombatantSideSlot(combatSetup.attacker.originalFaction) * 0.28) / BOARD_SIZE) * 100}%`,
+                    top: `${(combatSetup.tile.row / BOARD_SIZE) * 100}%`,
+                    width: `${100 / BOARD_SIZE}%`,
+                    height: `${100 / BOARD_SIZE}%`,
+                  }}
+                  className="absolute flex items-center justify-center z-30 animate-pulse"
+                >
+                  <img
+                    src={getUnitTokenDataUrl(combatSetup.attacker.unitId, 'elemental', false)}
+                    alt={combatSetup.attacker.unitId}
+                    draggable={false}
+                    className="w-[84%] h-[84%] object-contain drop-shadow-[0_0_14px_rgba(56,189,248,0.95)]"
+                  />
+                </div>
+              )}
+
             {livingPieces.map((piece) => {
               const isAnimating = animOverride?.pieceId === piece.id;
+              const isTransitionDefender =
+                phase === 'transition' &&
+                combatSetup !== null &&
+                combatSetup.defender.pieceId === piece.id;
               const col = isAnimating ? animOverride.col : piece.col;
               const row = isAnimating ? animOverride.row : piece.row;
-              const scale = isAnimating ? animOverride.scale : 1;
-              const opacity = isAnimating ? animOverride.opacity : 1;
+              const scale = isAnimating
+                ? animOverride.scale
+                : isTransitionDefender && isTransitionAscend
+                ? 1.3
+                : 1;
+              const opacity = isAnimating
+                ? animOverride.opacity
+                : isTransitionDefender && isTransitionAscend
+                ? 0
+                : 1;
 
               const tile = getTile(piece.col, piece.row);
               const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
@@ -395,10 +545,14 @@ export const Board2DView: React.FC = () => {
                     width: `${100 / BOARD_SIZE}%`,
                     height: `${100 / BOARD_SIZE}%`,
                     opacity,
-                    transform: `scale(${isSelected ? scale * 1.09 : scale})`,
-                    zIndex: isAnimating ? 30 : isSelected ? 25 : 12,
+                    transform: `scale(${isSelected ? scale * 1.09 : scale}) translateY(${
+                      isTransitionDefender && isTransitionAscend ? '-28%' : '0%'
+                    })`,
+                    zIndex: isAnimating || isTransitionDefender ? 30 : isSelected ? 25 : 12,
                   }}
-                  className="absolute flex flex-col items-center justify-center transition-transform duration-150"
+                  className={`absolute flex flex-col items-center justify-center ${
+                    isAnimating ? '' : 'transition-[transform,opacity] duration-300'
+                  }`}
                 >
                   <img
                     src={tokenUrl}

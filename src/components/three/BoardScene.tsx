@@ -5,8 +5,10 @@ import { useArchonStore } from '../../game/store';
 import { getPieceCombatHp, getTile } from '../../game/board';
 import { virtualCursorRuntime } from '../../game/gamepad';
 import { BOARD_SIZE, BoardPiece, COL_LABELS, Coord, PieceMoveAnimation } from '../../game/types';
+import { computeTransitionFighterPose3D } from '../../game/combatTransition';
 import { BoardTilesInstanced, boardToWorld, TILE_STEP } from './BoardTile';
 import { PieceFigure } from './PieceModels';
+import { CombatTransitionVFX } from './CombatTransitionVFX';
 import { getBoardFrameMeshes } from './arenaGeometryCache';
 import { getCoordinateStripTexture } from './textures';
 
@@ -170,6 +172,7 @@ const AmbientParticles: React.FC<{ count: number; luminancePhase: number }> = Re
  * causes ZERO re-renders of the 81 board tiles or 36 pieces!
  */
 const BoardHighlights: React.FC = () => {
+  const phase = useArchonStore((s) => s.phase);
   const hoveredTile = useArchonStore((s) => s.hoveredTile);
   const reachableTiles = useArchonStore((s) => s.reachableTiles);
   const validSpellCoords = useArchonStore((s) => s.validSpellCoords);
@@ -334,6 +337,8 @@ const BoardHighlights: React.FC = () => {
     [pieces, selectedPieceId]
   );
 
+  if (phase === 'transition') return null;
+
   return (
     <group>
       <group ref={pulseGroupRef}>
@@ -449,9 +454,33 @@ const AnimatedBoardPiece: React.FC<{
 }> = React.memo(({ piece, hpRatio, selected, moveAnimation, onSelect, onHover }) => {
   const groupRef = useRef<THREE.Group>(null);
   const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
+  const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
 
   useFrame(() => {
     if (!groupRef.current) return;
+
+    // During combat transition, attacker & defender follow the unified 3-stage choreography
+    // (approach -> levitate upward -> VS clash) and NEVER snap back to the start tile.
+    const st = useArchonStore.getState();
+    if (st.phase === 'transition' && st.combatSetup && st.combatTransition) {
+      const isAttacker =
+        !st.combatSetup.attacker.isElemental && st.combatSetup.attacker.pieceId === piece.id;
+      const isDefender = st.combatSetup.defender.pieceId === piece.id;
+      if (isAttacker || isDefender) {
+        const pose = computeTransitionFighterPose3D(
+          isAttacker ? 'attacker' : 'defender',
+          st.combatSetup,
+          st.combatTransition,
+          st.moveAnimation,
+          performance.now(),
+          boardToWorld
+        );
+        groupRef.current.position.set(pose.x, pose.y, pose.z);
+        groupRef.current.scale.set(pose.scaleX, pose.scaleY, pose.scaleZ);
+        groupRef.current.rotation.y = pose.facingY;
+        return;
+      }
+    }
 
     if (moveAnimation && moveAnimation.pieceId === piece.id && moveAnimation.path.length >= 2) {
       const elapsed = performance.now() - moveAnimation.startedAt;
@@ -496,10 +525,9 @@ const AnimatedBoardPiece: React.FC<{
     groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, 0.28);
     groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, targetZ, 0.28);
     groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, 0, 0.25);
+    groupRef.current.rotation.y = facingY;
     groupRef.current.scale.set(1, 1, 1);
   });
-
-  const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
 
   return (
     <group
@@ -693,6 +721,9 @@ export const BoardScene: React.FC = () => {
 
       {/* Isolated Board Highlights (Hover / Selection / Reachable / Spells) */}
       <BoardHighlights />
+
+      {/* Cinematic 3D Combat Transition VFX (Ascension pillar, aura rings, sparks, summoned elemental) */}
+      <CombatTransitionVFX />
 
       {/* Virtual Gamepad Magic Circle -> 3D Board Raycaster */}
       <BoardGamepadRaycaster />

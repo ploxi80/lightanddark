@@ -120,6 +120,15 @@ export interface PieceMoveAnimation {
   durationMs: number;
 }
 
+export interface CombatTransitionState {
+  startedAt: number;
+  approachDurationMs: number;
+  ascendDurationMs: number;
+  clashHoldMs: number;
+  totalDurationMs: number;
+  attackerStartCoord: Coord | null;
+}
+
 export interface BoardMoveRecord {
   faction: Faction;
   pieceId: string;

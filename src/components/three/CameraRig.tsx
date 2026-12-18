@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { useArchonStore } from '../../game/store';
 import { virtualCursorRuntime } from '../../game/gamepad';
 import { CameraPreset } from '../../game/types';
+import { COMBAT_DUEL_LIFT_Y, sampleCombatTransition } from '../../game/combatTransition';
 import { boardToWorld } from './BoardTile';
 
 const MIN_DISTANCE = 6.5;
@@ -32,18 +33,18 @@ interface CameraRigProps {
 }
 
 export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
-  const { camera } = useThree();
+  const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsImpl>(null);
 
   const phase = useArchonStore((s) => s.phase);
   const cameraPreset = useArchonStore((s) => s.cameraPreset);
   const cameraPresetTrigger = useArchonStore((s) => s.cameraPresetTrigger);
   const combatSetup = useArchonStore((s) => s.combatSetup);
-  const enterCombatFromTransition = useArchonStore((s) => s.enterCombatFromTransition);
+  const combatTransition = useArchonStore((s) => s.combatTransition);
 
   const isLerpingPreset = useRef(false);
-  const transitionStart = useRef<number | null>(null);
   const targetVec = useRef(new THREE.Vector3());
+  const lookAtVec = useRef(new THREE.Vector3());
   const offsetVec = useRef(new THREE.Vector3());
   const sphericalRef = useRef(new THREE.Spherical());
   const orbitVelX = useRef(0);
@@ -62,22 +63,16 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
     }
   }, [cameraPreset, cameraPresetTrigger, phase]);
 
-  // Reset transition timer on entering transition phase
-  useEffect(() => {
-    if (phase === 'transition') {
-      transitionStart.current = performance.now();
-    } else {
-      transitionStart.current = null;
-    }
-  }, [phase]);
-
-  // Snap combat camera cleanly when entering combat
+  // Snap combat camera cleanly when entering combat & seed lookAt target on transition entry
   useEffect(() => {
     if (phase === 'combat') {
       camera.position.copy(COMBAT_CAM_POS);
       camera.lookAt(COMBAT_CAM_TARGET);
+    } else if (phase === 'transition' && combatSetup) {
+      const [tx, , tz] = boardToWorld(combatSetup.tile.col, combatSetup.tile.row);
+      lookAtVec.current.set(tx, 0.55, tz);
     }
-  }, [phase, camera]);
+  }, [phase, camera, combatSetup]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -92,14 +87,51 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
 
     if (phase === 'transition' && combatSetup) {
       const [tx, , tz] = boardToWorld(combatSetup.tile.col, combatSetup.tile.row);
-      const desired = targetVec.current.set(tx, 2.2, tz + 2.4);
-      camera.position.lerp(desired, Math.min(1, dt * 5.2));
-      camera.lookAt(tx, 0.4, tz);
+      const aspect = size.width / Math.max(1, size.height);
+      const aspectPad = aspect < 1.38 ? 1.38 / Math.max(0.75, aspect) : 1;
 
-      if (transitionStart.current !== null && performance.now() - transitionStart.current >= 900) {
-        transitionStart.current = null;
-        enterCombatFromTransition();
+      if (combatTransition) {
+        const sample = sampleCombatTransition(combatTransition, performance.now());
+        if (sample.stage === 'approach') {
+          const desired = targetVec.current.set(tx, 4.1, tz + 5.6 * aspectPad);
+          camera.position.lerp(desired, Math.min(1, dt * 4.8));
+          lookAtVec.current.lerp(offsetVec.current.set(tx, 0.55, tz), Math.min(1, dt * 7.5));
+          camera.lookAt(lookAtVec.current);
+          return;
+        }
+
+        const dollyZ =
+          sample.stage === 'clash'
+            ? (4.45 - sample.clashT * 0.52) * aspectPad
+            : (5.4 - sample.ascendEased * 0.95) * aspectPad;
+        const desiredY =
+          sample.stage === 'clash'
+            ? 2.32
+            : THREE.MathUtils.lerp(3.5, 2.32, sample.ascendEased);
+
+        let shakeX = 0;
+        let shakeY = 0;
+        if (sample.stage === 'clash' && sample.clashT < 0.24) {
+          const mag = (1 - sample.clashT / 0.24) * 0.14;
+          shakeX = Math.sin(sample.elapsedMs * 0.095) * mag;
+          shakeY = Math.cos(sample.elapsedMs * 0.12) * mag * 0.7;
+        }
+
+        const desired = targetVec.current.set(tx + shakeX, desiredY + shakeY, tz + dollyZ);
+        camera.position.lerp(desired, Math.min(1, dt * 6.8));
+
+        const targetLookY =
+          sample.stage === 'clash'
+            ? COMBAT_DUEL_LIFT_Y + 0.46
+            : THREE.MathUtils.lerp(0.55, COMBAT_DUEL_LIFT_Y + 0.46, sample.ascendEased);
+        lookAtVec.current.set(tx, targetLookY, tz);
+        camera.lookAt(lookAtVec.current);
+        return;
       }
+
+      const desired = targetVec.current.set(tx, 2.4, tz + 4.2 * aspectPad);
+      camera.position.lerp(desired, Math.min(1, dt * 5.2));
+      camera.lookAt(tx, 1.2, tz);
       return;
     }
 

@@ -6,6 +6,7 @@ import {
   CameraPreset,
   CombatOutcome,
   CombatSetup,
+  CombatTransitionState,
   Coord,
   Difficulty,
   ElementalTypeId,
@@ -43,6 +44,7 @@ import {
   SPELL_DEFINITIONS,
 } from './spells';
 import { DEFAULT_GAMEPAD_DEADZONE, DEFAULT_GAMEPAD_SENSITIVITY } from './gamepad';
+import { createCombatTransitionState } from './combatTransition';
 import { DEFAULT_MUSIC_VOLUME } from '../audio/music';
 import { DEFAULT_SOUND_VOLUME } from '../audio/sound';
 
@@ -236,6 +238,7 @@ export interface ArchonStore {
 
   // Combat & Victory
   combatSetup: CombatSetup | null;
+  combatTransition: CombatTransitionState | null;
   lastCombatOutcome: CombatOutcome | null;
   victory: VictoryState | null;
   logs: GameLogEntry[];
@@ -453,6 +456,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       validSpellCoords: [],
       spellPanelOpen: false,
       combatSetup: null,
+      combatTransition: null,
       phase: victory ? 'gameover' : 'board',
       canResumeGame: false,
       resumePhase: null,
@@ -515,6 +519,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     aiThinking: false,
 
     combatSetup: null,
+    combatTransition: null,
     lastCombatOutcome: null,
     victory: null,
     logs: [],
@@ -564,6 +569,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         recentMoves: [],
         aiThinking: false,
         combatSetup: null,
+        combatTransition: null,
         lastCombatOutcome: null,
         victory: null,
         logs: [
@@ -611,7 +617,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           spellTarget: null,
           validSpellCoords: [],
           spellPanelOpen: false,
+          moveAnimation: null,
           combatSetup: isResumableCombat ? state.combatSetup : null,
+          combatTransition: null,
           aiThinking: false,
         };
       }),
@@ -779,13 +787,16 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
             'summon_elemental'
           );
           const consumed = consumeSpell(casterFaction, 'summon_elemental');
+          const now = performance.now();
           set({
             ...consumed,
             lastElemental: elementalId,
             spellTarget: null,
             validSpellCoords: [],
             spellPanelOpen: false,
+            moveAnimation: null,
             combatSetup: setup,
+            combatTransition: createCombatTransitionState(now, null, 'summon_elemental', null),
             phase: 'transition',
           });
           get().addLog(
@@ -834,22 +845,30 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
                 consumed.homePpDrain,
                 'teleport'
               );
+              const now = performance.now();
+              const teleportMoveAnim: PieceMoveAnimation = {
+                pieceId: mover.id,
+                path: [
+                  { col: mover.col, row: mover.row },
+                  { col, row },
+                ],
+                isTeleport: true,
+                startedAt: now,
+                durationMs: 420,
+              };
               set({
                 ...consumed,
                 spellTarget: null,
                 validSpellCoords: [],
                 spellPanelOpen: false,
-                moveAnimation: {
-                  pieceId: mover.id,
-                  path: [
-                    { col: mover.col, row: mover.row },
-                    { col, row },
-                  ],
-                  isTeleport: true,
-                  startedAt: performance.now(),
-                  durationMs: 420,
-                },
+                moveAnimation: teleportMoveAnim,
                 combatSetup: setup,
+                combatTransition: createCombatTransitionState(
+                  now,
+                  teleportMoveAnim,
+                  'teleport',
+                  { col: mover.col, row: mover.row }
+                ),
                 phase: 'transition',
               });
               get().addLog(
@@ -1000,12 +1019,13 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       const path = providedPath ?? targetReach.path;
       const defender = getPieceAt(state.pieces, toCol, toRow);
 
+      const now = performance.now();
       const moveAnim: PieceMoveAnimation = {
         pieceId: piece.id,
         path,
         isTeleport: def.moveType === 'teleport',
-        startedAt: performance.now(),
-        durationMs: def.moveType === 'teleport' ? 420 : Math.max(300, (path.length - 1) * 160),
+        startedAt: now,
+        durationMs: def.moveType === 'teleport' ? 420 : Math.max(300, Math.min(680, (path.length - 1) * 160)),
       };
 
       const moveRecord: BoardMoveRecord = {
@@ -1034,6 +1054,10 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           moveAnimation: moveAnim,
           recentMoves: nextRecentMoves,
           combatSetup: setup,
+          combatTransition: createCombatTransitionState(now, moveAnim, undefined, {
+            col: piece.col,
+            row: piece.row,
+          }),
           phase: 'transition',
           stats: { ...state.stats, totalMoves: state.stats.totalMoves + 1 },
         });
@@ -1277,10 +1301,13 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           consumed.homePpDrain,
           'summon_elemental'
         );
+        const now = performance.now();
         set({
           ...consumed,
           lastElemental: elementalId,
+          moveAnimation: null,
           combatSetup: setup,
+          combatTransition: createCombatTransitionState(now, null, 'summon_elemental', null),
           phase: 'transition',
         });
         get().addLog(
@@ -1354,9 +1381,27 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
             consumed.homePpDrain,
             'teleport'
           );
+          const now = performance.now();
+          const teleportMoveAnim: PieceMoveAnimation = {
+            pieceId: mover.id,
+            path: [
+              { col: mover.col, row: mover.row },
+              { col, row },
+            ],
+            isTeleport: true,
+            startedAt: now,
+            durationMs: 420,
+          };
           set({
             ...consumed,
+            moveAnimation: teleportMoveAnim,
             combatSetup: setup,
+            combatTransition: createCombatTransitionState(
+              now,
+              teleportMoveAnim,
+              'teleport',
+              { col: mover.col, row: mover.row }
+            ),
             phase: 'transition',
           });
           get().addLog(
@@ -1382,7 +1427,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     enterCombatFromTransition: () => {
       if (get().phase === 'transition' && get().combatSetup) {
-        set({ phase: 'combat' });
+        set({ phase: 'combat', combatTransition: null, moveAnimation: null });
       }
     },
 

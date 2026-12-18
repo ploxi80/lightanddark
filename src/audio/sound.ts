@@ -162,10 +162,109 @@ class SoundManager {
     );
   }
 
+  private playSweptNoise(
+    duration: number,
+    volume: number,
+    startFreq: number,
+    endFreq: number,
+    q = 1.4,
+    delay = 0
+  ): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delay;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(q, now);
+    filter.frequency.setValueAtTime(Math.max(40, startFreq), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.04, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain ?? ctx.destination);
+    src.start(now);
+  }
+
+  private playMetallicPartial(
+    freq: number,
+    duration: number,
+    volume: number,
+    type: OscillatorType = 'sine',
+    delay = 0
+  ): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(60, freq * 0.982), now + duration);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain ?? ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  /**
+   * Mystical upward swell played when both combatants lift off the board into the VS showdown.
+   */
+  playCombatAscend(): void {
+    this.playSweptNoise(0.54, 0.085, 260, 1550, 1.3);
+    this.playTone(220, 0.52, 'sine', 0.08, 440);
+    this.playTone(330, 0.5, 'triangle', 0.06, 660, 0.04);
+    this.playTone(587.33, 0.44, 'sine', 0.045, 1174.66, 0.08);
+  }
+
+  /**
+   * Crisp metallic crossed-swords ring + dramatic sub-impact for the "VS" clash reveal.
+   */
+  playSwordClash(): void {
+    // Crisp steel-on-steel impact & quick blade scrape
+    this.playSweptNoise(0.075, 0.22, 4600, 2600, 1.6);
+    this.playSweptNoise(0.18, 0.11, 2900, 5400, 2.2, 0.015);
+
+    // Primary blade inharmonic steel partials
+    this.playMetallicPartial(1180, 0.44, 0.095, 'triangle', 0);
+    this.playMetallicPartial(1890, 0.48, 0.085, 'sine', 0);
+    this.playMetallicPartial(2740, 0.42, 0.07, 'sine', 0.005);
+    this.playMetallicPartial(3690, 0.34, 0.055, 'sine', 0.008);
+    this.playMetallicPartial(4820, 0.26, 0.04, 'sine', 0.01);
+
+    // Secondary crossed blade shimmer ("shing-KLANG!")
+    this.playMetallicPartial(1540, 0.42, 0.07, 'triangle', 0.032);
+    this.playMetallicPartial(3120, 0.36, 0.055, 'sine', 0.035);
+    this.playMetallicPartial(5280, 0.24, 0.035, 'sine', 0.038);
+
+    // Subtle deep impact thud giving weight to the VS slam
+    this.playTone(185, 0.16, 'triangle', 0.15, 58);
+  }
+
   playCombatStart(): void {
-    this.playTone(196, 0.22, 'sawtooth', 0.11);
-    this.playTone(261.63, 0.22, 'sawtooth', 0.11, undefined, 0.14);
-    this.playTone(392, 0.42, 'sawtooth', 0.13, undefined, 0.28);
+    this.playSwordClash();
   }
 
   playCountdownTick(isGo: boolean): void {

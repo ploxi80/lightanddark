@@ -55,7 +55,18 @@ import { chooseBoardAiAction, computeCombatAiInput } from '../ai';
 import { useArchonStore } from '../store';
 import { hashPassphrase, sha256Hex, verifySplashPassphrase } from '../auth';
 import { AudioTrackLike, DEFAULT_MUSIC_VOLUME, MusicController } from '../../audio/music';
-import { DEFAULT_SOUND_VOLUME } from '../../audio/sound';
+import { DEFAULT_SOUND_VOLUME, soundManager } from '../../audio/sound';
+import {
+  ASCEND_DURATION_MS,
+  CLASH_HOLD_MS,
+  COMBAT_DUEL_LIFT_Y,
+  COMBAT_DUEL_SEPARATION_X,
+  computeTransitionFighterPose3D,
+  createCombatTransitionState,
+  sampleCombatTransition,
+  SUMMON_APPROACH_MS,
+} from '../combatTransition';
+import { CombatSetup, PieceMoveAnimation } from '../types';
 import { SUPPORTED_2D_UNIT_IDS } from '../../components/twoD/unitArt2D';
 
 describe('Archon Core Rules & Board Logic', () => {
@@ -1495,5 +1506,189 @@ describe('Arena Sudden Death (Encroaching Lava after 30s)', () => {
     expect(isInSuddenDeathLava(sim, 8.0, 0)).toBe(false);
     expect(sim.attacker.hp).toBe(20);
     expect(sim.defender.hp).toBe(20);
+  });
+});
+
+describe('Cinematic Combat Intro ("VS" Showdown) Transition', () => {
+  it('progresses cleanly through approach -> ascend -> clash without snapping the attacker back', () => {
+    const startMs = 1000;
+    const moveAnim: PieceMoveAnimation = {
+      pieceId: 'light_knight_1',
+      path: [
+        { col: 2, row: 4 },
+        { col: 3, row: 4 },
+        { col: 4, row: 4 },
+        { col: 5, row: 4 },
+      ],
+      isTeleport: false,
+      startedAt: startMs,
+      durationMs: 480,
+    };
+    const transition = createCombatTransitionState(startMs, moveAnim, undefined, { col: 2, row: 4 });
+    expect(transition.approachDurationMs).toBe(480);
+    expect(transition.ascendDurationMs).toBe(ASCEND_DURATION_MS);
+    expect(transition.clashHoldMs).toBe(CLASH_HOLD_MS);
+    expect(transition.totalDurationMs).toBe(480 + ASCEND_DURATION_MS + CLASH_HOLD_MS);
+
+    const setup: CombatSetup = {
+      tile: { col: 5, row: 4 },
+      tileLabel: 'F5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'light_knight_1',
+        unitId: 'knight',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 9,
+        maxHp: 12,
+        colorBonus: 4,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'dark_goblin_1',
+        unitId: 'goblin',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 8,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+
+    const [startX] = boardToWorld(2, 4);
+    const [targetX, , targetZ] = boardToWorld(5, 4);
+
+    // Mid-approach: moving from start toward target
+    const sApproach = sampleCombatTransition(transition, startMs + 240);
+    expect(sApproach.stage).toBe('approach');
+    expect(sApproach.approachT).toBeCloseTo(0.5, 2);
+
+    // Just after approach ends -> ascend starts: attacker MUST NOT snap back to startX!
+    const poseAscendStart = computeTransitionFighterPose3D(
+      'attacker',
+      setup,
+      transition,
+      moveAnim,
+      startMs + 485,
+      boardToWorld
+    );
+    expect(Math.abs(poseAscendStart.x - targetX)).toBeLessThan(Math.abs(poseAscendStart.x - startX));
+    expect(poseAscendStart.z).toBeCloseTo(targetZ, 3);
+
+    // End of ascend / start of clash: Light floats on left (targetX - sep), Dark on right (targetX + sep)
+    const clashNow = startMs + transition.approachDurationMs + transition.ascendDurationMs + 10;
+    const sClash = sampleCombatTransition(transition, clashNow);
+    expect(sClash.stage).toBe('clash');
+
+    const attClashPose = computeTransitionFighterPose3D(
+      'attacker',
+      setup,
+      transition,
+      moveAnim,
+      clashNow,
+      boardToWorld
+    );
+    const defClashPose = computeTransitionFighterPose3D(
+      'defender',
+      setup,
+      transition,
+      moveAnim,
+      clashNow,
+      boardToWorld
+    );
+
+    expect(attClashPose.x).toBeLessThan(targetX);
+    expect(defClashPose.x).toBeGreaterThan(targetX);
+    expect(attClashPose.y).toBeGreaterThan(COMBAT_DUEL_LIFT_Y - 0.12);
+    expect(defClashPose.y).toBeGreaterThan(COMBAT_DUEL_LIFT_Y - 0.12);
+    expect(attClashPose.facingY).toBeCloseTo(Math.PI / 2, 4);
+    expect(defClashPose.facingY).toBeCloseTo(-Math.PI / 2, 4);
+
+    // Late clash: still floating at full separation & flash ramps up at end
+    const lateNow = startMs + transition.totalDurationMs - 50;
+    const sLate = sampleCombatTransition(transition, lateNow);
+    expect(sLate.flashT).toBeGreaterThan(0.5);
+    expect(sLate.isComplete).toBe(false);
+
+    const lateAttPose = computeTransitionFighterPose3D(
+      'attacker',
+      setup,
+      transition,
+      moveAnim,
+      lateNow,
+      boardToWorld
+    );
+    expect(lateAttPose.x).toBeCloseTo(targetX - COMBAT_DUEL_SEPARATION_X, 2);
+
+    const sDone = sampleCombatTransition(transition, startMs + transition.totalDurationMs + 5);
+    expect(sDone.isComplete).toBe(true);
+  });
+
+  it('materializes summoned elementals cleanly and populates combatTransition across all store attack paths', () => {
+    const startMs = 500;
+    const summonTrans = createCombatTransitionState(startMs, null, 'summon_elemental', null);
+    expect(summonTrans.approachDurationMs).toBe(SUMMON_APPROACH_MS);
+
+    // 1. Standard move attack sets combatTransition & moveAnimation
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    const initial = useArchonStore.getState().pieces.map((p) => {
+      if (p.id === 'knight_1') return { ...p, col: 4, row: 4, alive: true };
+      if (p.id === 'goblin_1') return { ...p, col: 5, row: 4, alive: true };
+      return p;
+    });
+    useArchonStore.setState({ pieces: initial, currentTurn: 'light', phase: 'board' });
+    useArchonStore.getState().executeMove('knight_1', 5, 4);
+
+    let st = useArchonStore.getState();
+    expect(st.phase).toBe('transition');
+    expect(st.combatTransition).not.toBeNull();
+    expect(st.moveAnimation?.pieceId).toBe('knight_1');
+    expect(st.combatTransition?.attackerStartCoord).toEqual({ col: 4, row: 4 });
+
+    // enterCombatFromTransition clears combatTransition & moveAnimation cleanly
+    st.enterCombatFromTransition();
+    st = useArchonStore.getState();
+    expect(st.phase).toBe('combat');
+    expect(st.combatTransition).toBeNull();
+    expect(st.moveAnimation).toBeNull();
+
+    // 2. AI Teleport attack populates BOTH moveAnimation (isTeleport: true) and combatTransition
+    useArchonStore.getState().startNewGame({ gameMode: '1p_dark' });
+    const teleportPieces = useArchonStore.getState().pieces.map((p) => {
+      if (p.id === 'knight_1') return { ...p, col: 1, row: 4, alive: true };
+      if (p.id === 'goblin_1') return { ...p, col: 6, row: 4, alive: true };
+      return p;
+    });
+    useArchonStore.setState({ pieces: teleportPieces, currentTurn: 'light', phase: 'board' });
+    useArchonStore.getState().executeAiSpell('teleport', {
+      firstPieceId: 'knight_1',
+      targetCoord: { col: 6, row: 4 },
+    });
+
+    st = useArchonStore.getState();
+    expect(st.phase).toBe('transition');
+    expect(st.moveAnimation?.isTeleport).toBe(true);
+    expect(st.combatTransition).not.toBeNull();
+
+    // 3. Summon Elemental sets combatTransition with null moveAnimation
+    useArchonStore.getState().startNewGame({ gameMode: '1p_dark' });
+    useArchonStore.getState().executeAiSpell('summon_elemental', {
+      firstPieceId: 'goblin_1',
+    });
+
+    st = useArchonStore.getState();
+    expect(st.phase).toBe('transition');
+    expect(st.combatSetup?.attacker.isElemental).toBe(true);
+    expect(st.moveAnimation).toBeNull();
+    expect(st.combatTransition?.approachDurationMs).toBe(SUMMON_APPROACH_MS);
+
+    // 4. returnToMenu clears combatTransition cleanly
+    st.returnToMenu();
+    expect(useArchonStore.getState().combatTransition).toBeNull();
+
+    // 5. SoundManager ascend & sword clash methods are safe in headless test environment
+    expect(() => soundManager.playCombatAscend()).not.toThrow();
+    expect(() => soundManager.playSwordClash()).not.toThrow();
   });
 });
