@@ -225,6 +225,17 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
           </div>
         </div>
 
+        {/* Non-blocking Top-Anchored "KAMPF!" Callout (never obscures arena center!) */}
+        {!paused && !outcome && countdownNum === 0 && showFightBanner && (
+          <div className="pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-2 z-30 flex justify-center w-max max-w-[92vw]">
+            <div className="fight-callout-pop rounded-full border border-amber-300/70 bg-amber-950/40 px-7 py-1.5 shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+              <div className="font-display text-xl sm:text-2xl font-black tracking-[0.22em] text-amber-200 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)] whitespace-nowrap">
+                ⚔ KAMPF! ⚔
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Slim Semi-Transparent Sudden Death Top Alert (no blur, extra compact in 2D, never blocks arena center) */}
         {!paused && !outcome && countdownNum === 0 && showSuddenDeathBanner && (
           <div
@@ -279,14 +290,6 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
             <span className="font-display text-6xl font-black text-amber-200 drop-shadow-[0_0_18px_rgba(251,191,36,0.75)]">
               {countdownNum}
             </span>
-          </div>
-        </div>
-      )}
-
-      {!paused && !outcome && countdownNum === 0 && showFightBanner && (
-        <div className="pointer-events-none self-center panel-glass border-amber-300/80 rounded-2xl px-10 py-4 text-center shadow-2xl animate-pulse">
-          <div className="font-display text-4xl font-black tracking-widest text-amber-200 drop-shadow-[0_0_16px_rgba(251,191,36,0.85)]">
-            ⚔ KAMPF! ⚔
           </div>
         </div>
       )}

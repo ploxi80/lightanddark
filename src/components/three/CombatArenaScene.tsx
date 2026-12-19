@@ -433,7 +433,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         countdownRef.current = Math.max(0, countdownRef.current - dt);
         if (countdownRef.current === 0) {
           lastCountdownStepRef.current = 0;
-          fightBannerTimerRef.current = 0.65;
+          fightBannerTimerRef.current = 0.55;
           soundManager.playCountdownTick(true);
           forceHudPush = true;
         }

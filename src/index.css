@@ -555,3 +555,31 @@
 .turn-hud-pulse-dark {
   animation: turn-hud-pulse-dark 820ms ease-out;
 }
+
+/* Non-blocking top-anchored Arena "KAMPF!" callout pop + fast fade */
+@keyframes fight-callout-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.84);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1.06);
+  }
+  42% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  72% {
+    opacity: 0.95;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+}
+
+.fight-callout-pop {
+  animation: fight-callout-pop 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

@@ -588,7 +588,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           countdown = Math.max(0, countdown - dt);
           if (countdown === 0) {
             lastCountdownStep = 0;
-            fightBannerTimer = 0.65;
+            fightBannerTimer = 0.55;
             soundManager.playCountdownTick(true);
             forceHudPush = true;
           }

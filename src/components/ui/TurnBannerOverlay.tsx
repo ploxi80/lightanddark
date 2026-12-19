@@ -16,25 +16,25 @@ interface ActiveBannerSnapshot {
 type BannerStage = 'showing' | 'exiting' | 'exiting_fast';
 
 const LIGHT_SPARKS: ReadonlyArray<{ x: string; y: string; color: string; size: number; delay: number }> = [
-  { x: '-78px', y: '-54px', color: '#fef08a', size: 6, delay: 0 },
-  { x: '82px', y: '-50px', color: '#fde047', size: 6, delay: 18 },
-  { x: '-96px', y: '8px', color: '#fffbeb', size: 5, delay: 10 },
-  { x: '98px', y: '12px', color: '#fbbf24', size: 5, delay: 25 },
-  { x: '-58px', y: '64px', color: '#fde047', size: 5, delay: 32 },
-  { x: '62px', y: '62px', color: '#f59e0b', size: 5, delay: 14 },
-  { x: '-26px', y: '-84px', color: '#ffffff', size: 4, delay: 28 },
-  { x: '30px', y: '-80px', color: '#fef08a', size: 4, delay: 8 },
+  { x: '-64px', y: '-44px', color: '#fef08a', size: 5, delay: 0 },
+  { x: '68px', y: '-42px', color: '#fde047', size: 5, delay: 18 },
+  { x: '-78px', y: '6px', color: '#fffbeb', size: 4.5, delay: 10 },
+  { x: '80px', y: '10px', color: '#fbbf24', size: 4.5, delay: 25 },
+  { x: '-48px', y: '52px', color: '#fde047', size: 4.5, delay: 32 },
+  { x: '52px', y: '50px', color: '#f59e0b', size: 4.5, delay: 14 },
+  { x: '-22px', y: '-68px', color: '#ffffff', size: 4, delay: 28 },
+  { x: '24px', y: '-66px', color: '#fef08a', size: 4, delay: 8 },
 ];
 
 const DARK_SPARKS: ReadonlyArray<{ x: string; y: string; color: string; size: number; delay: number }> = [
-  { x: '-78px', y: '-54px', color: '#fb7185', size: 6, delay: 0 },
-  { x: '82px', y: '-50px', color: '#c084fc', size: 6, delay: 18 },
-  { x: '-96px', y: '8px', color: '#f43f5e', size: 5, delay: 10 },
-  { x: '98px', y: '12px', color: '#a855f7', size: 5, delay: 25 },
-  { x: '-58px', y: '64px', color: '#e11d48', size: 5, delay: 32 },
-  { x: '62px', y: '62px', color: '#e879f9', size: 5, delay: 14 },
-  { x: '-26px', y: '-84px', color: '#fda4af', size: 4, delay: 28 },
-  { x: '30px', y: '-80px', color: '#c084fc', size: 4, delay: 8 },
+  { x: '-64px', y: '-44px', color: '#fb7185', size: 5, delay: 0 },
+  { x: '68px', y: '-42px', color: '#c084fc', size: 5, delay: 18 },
+  { x: '-78px', y: '6px', color: '#f43f5e', size: 4.5, delay: 10 },
+  { x: '80px', y: '10px', color: '#a855f7', size: 4.5, delay: 25 },
+  { x: '-48px', y: '52px', color: '#e11d48', size: 4.5, delay: 32 },
+  { x: '52px', y: '50px', color: '#e879f9', size: 4.5, delay: 14 },
+  { x: '-22px', y: '-68px', color: '#fda4af', size: 4, delay: 28 },
+  { x: '24px', y: '-66px', color: '#c084fc', size: 4, delay: 8 },
 ];
 
 export function getTurnBannerDelayMs(source: TurnBannerSource | null): number {
@@ -58,7 +58,7 @@ const BANNER_EXIT_FAST_MS = 200;
 const LightTurnEmblem: React.FC = () => (
   <svg
     viewBox="-70 -70 140 140"
-    className="w-24 h-24 sm:w-28 sm:h-28 overflow-visible"
+    className="w-[78px] h-[78px] sm:w-[92px] sm:h-[92px] overflow-visible"
     aria-hidden="true"
   >
     <defs>
@@ -183,7 +183,7 @@ const LightTurnEmblem: React.FC = () => (
 const DarkTurnEmblem: React.FC = () => (
   <svg
     viewBox="-70 -70 140 140"
-    className="w-24 h-24 sm:w-28 sm:h-28 overflow-visible"
+    className="w-[78px] h-[78px] sm:w-[92px] sm:h-[92px] overflow-visible"
     aria-hidden="true"
   >
     <defs>
@@ -429,7 +429,7 @@ export const TurnBannerOverlay: React.FC = () => {
   return (
     <div
       key={active.seq}
-      className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center overflow-hidden select-none"
+      className="pointer-events-none fixed inset-0 z-30 flex items-start justify-center pt-[128px] lg:pt-[76px] overflow-hidden select-none"
       aria-live="polite"
     >
       {/* Subtle Screen-Edge Faction Aura Pulse */}
@@ -442,13 +442,13 @@ export const TurnBannerOverlay: React.FC = () => {
         }}
       />
 
-      {/* Centered Emblem + Ribbon Container */}
+      {/* Top-Centered Emblem + Ribbon Container (directly below the Luminance Cycle banner) */}
       <div className={`relative flex flex-col items-center justify-center ${exitClass}`}>
         {/* Emblem Crest + Shockwave + Radial Sparks */}
-        <div className="relative z-20 -mb-5 sm:-mb-6 flex items-center justify-center">
+        <div className="relative z-20 -mb-4 sm:-mb-5 flex items-center justify-center">
           {/* Expanding Shockwave Ring */}
           <div
-            className="turn-ring-burst absolute w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2"
+            className="turn-ring-burst absolute w-[78px] h-[78px] sm:w-[92px] sm:h-[92px] rounded-full border-2"
             style={{
               borderColor: isLight ? 'rgba(254, 240, 138, 0.9)' : 'rgba(251, 113, 133, 0.9)',
               boxShadow: isLight
@@ -459,7 +459,7 @@ export const TurnBannerOverlay: React.FC = () => {
 
           {/* Soft Radial Halo Behind Emblem */}
           <div
-            className="absolute w-28 h-28 sm:w-36 sm:h-36 rounded-full blur-2xl opacity-75"
+            className="absolute w-24 h-24 sm:w-28 sm:h-28 rounded-full blur-2xl opacity-75"
             style={{
               background: isLight
                 ? 'radial-gradient(circle, rgba(251, 191, 36, 0.62) 0%, rgba(254, 240, 138, 0.14) 55%, transparent 75%)'
@@ -495,7 +495,7 @@ export const TurnBannerOverlay: React.FC = () => {
         </div>
 
         {/* Tapered Horizontal Energy Ribbon + Typography */}
-        <div className="turn-ribbon-in relative flex flex-col items-center px-10 sm:px-16 pt-6 pb-3.5 sm:pt-7 sm:pb-4 min-w-[290px] sm:min-w-[430px] overflow-hidden">
+        <div className="turn-ribbon-in relative flex flex-col items-center px-8 sm:px-12 pt-5 pb-2.5 sm:pt-6 sm:pb-3 min-w-[248px] sm:min-w-[360px] overflow-hidden">
           {/* Tapered Dark Glass / Faction Gradient Backdrop */}
           <div
             className="absolute inset-0"
@@ -537,16 +537,16 @@ export const TurnBannerOverlay: React.FC = () => {
           />
 
           {/* Main Metallic Title */}
-          <div className="relative z-10 flex items-center gap-3 sm:gap-4">
+          <div className="relative z-10 flex items-center gap-2.5 sm:gap-3.5">
             <span
-              className={`text-xs sm:text-sm ${
+              className={`text-[11px] sm:text-xs ${
                 isLight ? 'text-amber-300/90' : 'text-rose-400/90'
               }`}
             >
               ✦
             </span>
             <h2
-              className={`turn-text-in font-display text-2xl sm:text-4xl font-extrabold uppercase whitespace-nowrap bg-clip-text text-transparent ${
+              className={`turn-text-in font-display text-xl sm:text-3xl font-extrabold uppercase whitespace-nowrap bg-clip-text text-transparent ${
                 isLight
                   ? 'bg-gradient-to-b from-white via-amber-100 to-amber-400'
                   : 'bg-gradient-to-b from-rose-100 via-rose-300 to-purple-400'
@@ -560,7 +560,7 @@ export const TurnBannerOverlay: React.FC = () => {
               {titleText}
             </h2>
             <span
-              className={`text-xs sm:text-sm ${
+              className={`text-[11px] sm:text-xs ${
                 isLight ? 'text-amber-300/90' : 'text-rose-400/90'
               }`}
             >
@@ -570,7 +570,7 @@ export const TurnBannerOverlay: React.FC = () => {
 
           {/* Compact Context Subtitle */}
           <div
-            className={`turn-sub-in relative z-10 mt-1 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.26em] whitespace-nowrap ${
+            className={`turn-sub-in relative z-10 mt-0.5 text-[9px] sm:text-[11px] font-semibold uppercase tracking-[0.24em] whitespace-nowrap ${
               active.peak === 'light'
                 ? 'text-amber-200 drop-shadow-[0_0_8px_rgba(251,191,36,0.85)]'
                 : active.peak === 'dark'
