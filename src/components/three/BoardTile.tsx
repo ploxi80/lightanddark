@@ -33,6 +33,7 @@ interface BoardTilesInstancedProps {
   luminancePhase: number;
   onSelect: (col: number, row: number) => void;
   onHover: (col: number, row: number) => void;
+  pickGroupRef?: React.RefObject<THREE.Group>;
 }
 
 /**
@@ -41,7 +42,7 @@ interface BoardTilesInstancedProps {
  * as 1 InstancedMesh. Reduces 106 draw calls + 81 useFrame loops -> 9 draw calls + 1 useFrame!
  */
 export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.memo(
-  ({ luminancePhase, onSelect, onHover }) => {
+  ({ luminancePhase, onSelect, onHover, pickGroupRef }) => {
     const lightMeshRef = useRef<THREE.InstancedMesh>(null);
     const darkMeshRef = useRef<THREE.InstancedMesh>(null);
     const shiftMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -274,37 +275,47 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
       if (tile) onHover(tile.col, tile.row);
     };
 
+    const lightUserData = useMemo(() => ({ boardTiles: lightTiles }), [lightTiles]);
+    const darkUserData = useMemo(() => ({ boardTiles: darkTiles }), [darkTiles]);
+    const shiftUserData = useMemo(() => ({ boardTiles: shiftTiles }), [shiftTiles]);
+
     return (
       <group>
-        {/* 25 Permanent Light Tiles (1 Draw Call) */}
-        <instancedMesh
-          ref={lightMeshRef}
-          args={[resources.tileGeo, resources.lightMat, lightTiles.length]}
-          receiveShadow
-          onClick={handleClick(lightTiles)}
-          onPointerMove={handlePointerMove(lightTiles)}
-          dispose={null}
-        />
+        {/* Pickable 81-tile InstancedMeshes (used by both mouse and gamepad 3D raycasting) */}
+        <group ref={pickGroupRef}>
+          {/* 25 Permanent Light Tiles (1 Draw Call) */}
+          <instancedMesh
+            ref={lightMeshRef}
+            args={[resources.tileGeo, resources.lightMat, lightTiles.length]}
+            receiveShadow
+            userData={lightUserData}
+            onClick={handleClick(lightTiles)}
+            onPointerMove={handlePointerMove(lightTiles)}
+            dispose={null}
+          />
 
-        {/* 25 Permanent Dark Tiles (1 Draw Call) */}
-        <instancedMesh
-          ref={darkMeshRef}
-          args={[resources.tileGeo, resources.darkMat, darkTiles.length]}
-          receiveShadow
-          onClick={handleClick(darkTiles)}
-          onPointerMove={handlePointerMove(darkTiles)}
-          dispose={null}
-        />
+          {/* 25 Permanent Dark Tiles (1 Draw Call) */}
+          <instancedMesh
+            ref={darkMeshRef}
+            args={[resources.tileGeo, resources.darkMat, darkTiles.length]}
+            receiveShadow
+            userData={darkUserData}
+            onClick={handleClick(darkTiles)}
+            onPointerMove={handlePointerMove(darkTiles)}
+            dispose={null}
+          />
 
-        {/* 31 Shifting Tiles (1 Draw Call, smooth color interpolation) */}
-        <instancedMesh
-          ref={shiftMeshRef}
-          args={[resources.tileGeo, resources.shiftMat, shiftTiles.length]}
-          receiveShadow
-          onClick={handleClick(shiftTiles)}
-          onPointerMove={handlePointerMove(shiftTiles)}
-          dispose={null}
-        />
+          {/* 31 Shifting Tiles (1 Draw Call, smooth color interpolation) */}
+          <instancedMesh
+            ref={shiftMeshRef}
+            args={[resources.tileGeo, resources.shiftMat, shiftTiles.length]}
+            receiveShadow
+            userData={shiftUserData}
+            onClick={handleClick(shiftTiles)}
+            onPointerMove={handlePointerMove(shiftTiles)}
+            dispose={null}
+          />
+        </group>
 
         {/* 5 Power Point Glowing Rune Circles */}
         {powerPoints.map((pp, idx) => {

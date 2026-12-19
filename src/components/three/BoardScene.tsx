@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { useArchonStore } from '../../game/store';
 import { getPieceCombatHp, getTile } from '../../game/board';
 import { virtualCursorRuntime } from '../../game/gamepad';
-import { BOARD_SIZE, BoardPiece, COL_LABELS, Coord, PieceMoveAnimation } from '../../game/types';
+import { BOARD_SIZE, BoardPiece, BoardTileData, COL_LABELS, Coord, PieceMoveAnimation } from '../../game/types';
 import { computeTransitionFighterPose3D } from '../../game/combatTransition';
 import { BoardTilesInstanced, boardToWorld, TILE_STEP } from './BoardTile';
 import { PieceFigure } from './PieceModels';
@@ -69,39 +69,140 @@ export function pickBoardTileFromRay(
 }
 
 /**
- * Zero-re-render raycaster projecting the virtual gamepad magic-circle cursor onto the 3D board.
+ * Resolves the exact board coordinate { col, row } from Three.js mesh raycast intersections
+ * sorted by camera distance (1:1 parity with physical mouse hover/picking in 3D).
+ * Skips hidden meshes and decorative helpers tagged with `ignoreBoardRaycast`.
  */
-const BoardGamepadRaycaster: React.FC = () => {
+export function resolveBoardTileFromIntersections(
+  hits: readonly THREE.Intersection[]
+): Coord | null {
+  for (let i = 0; i < hits.length; i++) {
+    const hit = hits[i];
+    const obj = hit.object;
+    if (!obj.visible || obj.userData?.ignoreBoardRaycast) continue;
+
+    // 1. Direct hit on one of the 3 instanced board tile layers
+    const boardTiles = obj.userData?.boardTiles as readonly BoardTileData[] | undefined;
+    if (boardTiles && hit.instanceId !== undefined) {
+      const tile = boardTiles[hit.instanceId];
+      if (tile) return { col: tile.col, row: tile.row };
+      continue;
+    }
+
+    // 2. Hit on a 3D piece mesh -> walk up to AnimatedBoardPiece's boardTile metadata
+    let cur: THREE.Object3D | null = obj;
+    let ignored = false;
+    while (cur) {
+      if (!cur.visible || cur.userData?.ignoreBoardRaycast) {
+        ignored = true;
+        break;
+      }
+      const pieceTile = cur.userData?.boardTile as Coord | undefined;
+      if (pieceTile) {
+        return { col: pieceTile.col, row: pieceTile.row };
+      }
+      cur = cur.parent;
+    }
+    if (ignored) continue;
+  }
+  return null;
+}
+
+/**
+ * Zero-re-render raycaster projecting the virtual gamepad magic-circle cursor onto the real
+ * 3D piece & tile meshes (1:1 triangle-accurate parity with physical mouse picking).
+ */
+const BoardGamepadRaycaster: React.FC<{
+  piecesGroupRef: React.RefObject<THREE.Group>;
+  tilesPickGroupRef: React.RefObject<THREE.Group>;
+}> = ({ piecesGroupRef, tilesPickGroupRef }) => {
   const { camera, gl } = useThree();
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcRef = useRef(new THREE.Vector2());
   const hitVecRef = useRef(new THREE.Vector3());
   const tempBoxRef = useRef(new THREE.Box3());
+  const hitsScratchRef = useRef<THREE.Intersection[]>([]);
+  const pickablesScratchRef = useRef<THREE.Object3D[]>([]);
+
+  // Dirty-tracking refs so idle cursor & camera perform 0 raycasts per frame
+  const lastXRef = useRef(NaN);
+  const lastYRef = useRef(NaN);
+  const lastWasActiveOverCanvasRef = useRef(false);
+  const lastPiecesRef = useRef<readonly BoardPiece[] | null>(null);
+  const lastCamMatrixRef = useRef(new Float32Array(16));
 
   useFrame(() => {
-    if (!virtualCursorRuntime.active || !virtualCursorRuntime.overCanvas) return;
+    const isActiveOverCanvas = virtualCursorRuntime.active && virtualCursorRuntime.overCanvas;
+    if (!isActiveOverCanvas) {
+      lastWasActiveOverCanvasRef.current = false;
+      return;
+    }
 
     const st = useArchonStore.getState();
     if (st.phase !== 'board' && st.phase !== 'spell_target') {
       virtualCursorRuntime.hoveredBoardTile = null;
+      lastWasActiveOverCanvasRef.current = false;
       return;
     }
 
     const rect = gl.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    const cx = virtualCursorRuntime.x;
+    const cy = virtualCursorRuntime.y;
+    const camElems = camera.matrixWorldInverse.elements;
+    const prevCam = lastCamMatrixRef.current;
+    let camChanged = false;
+    for (let i = 0; i < 16; i++) {
+      if (prevCam[i] !== camElems[i]) {
+        camChanged = true;
+        break;
+      }
+    }
+
+    const dirty =
+      !lastWasActiveOverCanvasRef.current ||
+      cx !== lastXRef.current ||
+      cy !== lastYRef.current ||
+      camChanged ||
+      st.pieces !== lastPiecesRef.current ||
+      st.moveAnimation !== null;
+
+    if (!dirty) return;
+
+    lastWasActiveOverCanvasRef.current = true;
+    lastXRef.current = cx;
+    lastYRef.current = cy;
+    lastPiecesRef.current = st.pieces;
+    for (let i = 0; i < 16; i++) {
+      prevCam[i] = camElems[i];
+    }
+
     ndcRef.current.set(
-      ((virtualCursorRuntime.x - rect.left) / rect.width) * 2 - 1,
-      -((virtualCursorRuntime.y - rect.top) / rect.height) * 2 + 1
+      ((cx - rect.left) / rect.width) * 2 - 1,
+      -((cy - rect.top) / rect.height) * 2 + 1
     );
     raycasterRef.current.setFromCamera(ndcRef.current, camera);
 
-    const tile = pickBoardTileFromRay(
-      raycasterRef.current.ray,
-      st.pieces,
-      hitVecRef.current,
-      tempBoxRef.current
-    );
+    const pickables = pickablesScratchRef.current;
+    pickables.length = 0;
+    if (piecesGroupRef.current) pickables.push(piecesGroupRef.current);
+    if (tilesPickGroupRef.current) pickables.push(tilesPickGroupRef.current);
+
+    let tile: Coord | null;
+    if (pickables.length > 0) {
+      const hits = hitsScratchRef.current;
+      hits.length = 0;
+      raycasterRef.current.intersectObjects(pickables, true, hits);
+      tile = resolveBoardTileFromIntersections(hits);
+    } else {
+      tile = pickBoardTileFromRay(
+        raycasterRef.current.ray,
+        st.pieces,
+        hitVecRef.current,
+        tempBoxRef.current
+      );
+    }
 
     virtualCursorRuntime.hoveredBoardTile = tile;
 
@@ -455,6 +556,10 @@ const AnimatedBoardPiece: React.FC<{
   const groupRef = useRef<THREE.Group>(null);
   const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
   const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
+  const boardTileUserData = useMemo(
+    () => ({ boardTile: { col: piece.col, row: piece.row } }),
+    [piece.col, piece.row]
+  );
 
   useFrame(() => {
     if (!groupRef.current) return;
@@ -534,6 +639,7 @@ const AnimatedBoardPiece: React.FC<{
       ref={groupRef}
       position={[targetX, 0, targetZ]}
       rotation={[0, facingY, 0]}
+      userData={boardTileUserData}
       onClick={(e) => {
         e.stopPropagation();
         onSelect(piece.col, piece.row);
@@ -658,6 +764,9 @@ export const BoardScene: React.FC = () => {
   const selectTile = useArchonStore((s) => s.selectTile);
   const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
 
+  const piecesGroupRef = useRef<THREE.Group>(null);
+  const tilesPickGroupRef = useRef<THREE.Group>(null);
+
   // Stable callbacks preserve React.memo across all 36 AnimatedBoardPiece instances
   const handleHover = useCallback(
     (col: number, row: number) => {
@@ -717,6 +826,7 @@ export const BoardScene: React.FC = () => {
         luminancePhase={luminancePhase}
         onSelect={selectTile}
         onHover={handleHover}
+        pickGroupRef={tilesPickGroupRef}
       />
 
       {/* Isolated Board Highlights (Hover / Selection / Reachable / Spells) */}
@@ -725,11 +835,14 @@ export const BoardScene: React.FC = () => {
       {/* Cinematic 3D Combat Transition VFX (Ascension pillar, aura rings, sparks, summoned elemental) */}
       <CombatTransitionVFX />
 
-      {/* Virtual Gamepad Magic Circle -> 3D Board Raycaster */}
-      <BoardGamepadRaycaster />
+      {/* Virtual Gamepad Magic Circle -> Exact 3D Mesh Board Raycaster */}
+      <BoardGamepadRaycaster
+        piecesGroupRef={piecesGroupRef}
+        tilesPickGroupRef={tilesPickGroupRef}
+      />
 
       {/* 3D Pieces (sharing cached merged prototypes!) */}
-      <group>
+      <group ref={piecesGroupRef}>
         {livingPieces.map((piece) => {
           const tile = getTile(piece.col, piece.row);
           const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);

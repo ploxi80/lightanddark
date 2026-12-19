@@ -52,6 +52,8 @@ const MergedMeshList: React.FC<{ meshes: MergedMeshEntry[] }> = React.memo(({ me
   </>
 ));
 
+const IGNORE_BOARD_RAYCAST_USERDATA = { ignoreBoardRaycast: true } as const;
+
 const LIGHT_CD_READY = new THREE.Color('#fde047');
 const DARK_CD_READY = new THREE.Color('#f43f5e');
 const ELEM_CD_READY = new THREE.Color('#38bdf8');
@@ -303,6 +305,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={pedestalShadow.material}
             position={[0, 0.004, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            userData={IGNORE_BOARD_RAYCAST_USERDATA}
             dispose={null}
           />
         )}
@@ -367,6 +370,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={selectionMat}
             position={[0, 0.03, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            userData={IGNORE_BOARD_RAYCAST_USERDATA}
             dispose={null}
           />
         )}

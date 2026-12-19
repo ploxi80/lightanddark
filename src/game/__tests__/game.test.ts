@@ -9,7 +9,10 @@ import {
   readGamepadCombatInput,
   resolveActiveGamepadSlot,
 } from '../gamepad';
-import { pickBoardTileFromRay } from '../../components/three/BoardScene';
+import {
+  pickBoardTileFromRay,
+  resolveBoardTileFromIntersections,
+} from '../../components/three/BoardScene';
 import { boardToWorld } from '../../components/three/BoardTile';
 import {
   getPiecePrototype,
@@ -838,6 +841,99 @@ describe('Gamepad Magic-Circle Board Controls & Arena Twin-Stick Regression', ()
     // 3. Ray pointing completely outside the board -> null
     const offBoardRay = new THREE.Ray(new THREE.Vector3(12, 10, 12), new THREE.Vector3(0, -1, 0));
     expect(pickBoardTileFromRay(offBoardRay, pieces, outHit, tempBox)).toBeNull();
+  });
+
+  it('resolves exact 3D piece meshes and instanced tiles for gamepad cursor without oversized hitbox occlusion', () => {
+    const root = new THREE.Group();
+
+    // Foreground short figure on B5 (col=1, row=4), real height ~0.70 (slim radius 0.16)
+    const frontPieceGroup = new THREE.Group();
+    const [fx, , fz] = boardToWorld(1, 4);
+    frontPieceGroup.position.set(fx, 0, fz);
+    frontPieceGroup.userData = { boardTile: { col: 1, row: 4 } };
+    const frontMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.16, 0.7, 10),
+      new THREE.MeshBasicMaterial()
+    );
+    frontMesh.position.set(0, 0.35, 0);
+    frontPieceGroup.add(frontMesh);
+
+    // Decorative ground shadow marked ignoreBoardRaycast must never steal hits
+    const shadowMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(0.45, 12),
+      new THREE.MeshBasicMaterial()
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.set(0, 0.004, 0);
+    shadowMesh.userData = { ignoreBoardRaycast: true };
+    frontPieceGroup.add(shadowMesh);
+
+    // Background tall figure on C5 (col=2, row=4), height 1.25
+    const backPieceGroup = new THREE.Group();
+    const [bx, , bz] = boardToWorld(2, 4);
+    backPieceGroup.position.set(bx, 0, bz);
+    backPieceGroup.userData = { boardTile: { col: 2, row: 4 } };
+    const backMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 1.25, 10),
+      new THREE.MeshBasicMaterial()
+    );
+    backMesh.position.set(0, 0.625, 0);
+    backPieceGroup.add(backMesh);
+
+    // Instanced board tile layer covering B5 (idx 0) and C5 (idx 1)
+    const tileList = [getTile(1, 4), getTile(2, 4)];
+    const tileInstanced = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.02, 0.2, 1.02),
+      new THREE.MeshBasicMaterial(),
+      tileList.length
+    );
+    tileInstanced.userData = { boardTiles: tileList };
+    const dummy = new THREE.Object3D();
+    tileList.forEach((t, idx) => {
+      const [tx, , tz] = boardToWorld(t.col, t.row);
+      dummy.position.set(tx, -0.1, tz);
+      dummy.updateMatrix();
+      tileInstanced.setMatrixAt(idx, dummy.matrix);
+    });
+    tileInstanced.instanceMatrix.needsUpdate = true;
+    tileInstanced.computeBoundingSphere();
+
+    root.add(frontPieceGroup, backPieceGroup, tileInstanced);
+    root.updateMatrixWorld(true);
+
+    const raycaster = new THREE.Raycaster();
+
+    // 1. Ray passing at y=1.05 ABOVE the short foreground piece hits the tall background piece (col=2, row=4)!
+    //    (Previously the old 1.45-tall fake box on col=1 would have wrongly intercepted this ray!)
+    raycaster.set(new THREE.Vector3(fx - 2, 1.05, fz), new THREE.Vector3(1, 0, 0));
+    const backHits = raycaster.intersectObjects([frontPieceGroup, backPieceGroup, tileInstanced], true);
+    expect(resolveBoardTileFromIntersections(backHits)).toEqual({ col: 2, row: 4 });
+
+    // 2. Ray hitting the foreground figure's real torso at y=0.4 resolves to col=1, row=4
+    raycaster.set(new THREE.Vector3(fx - 2, 0.4, fz), new THREE.Vector3(1, 0, 0));
+    const frontHits = raycaster.intersectObjects([frontPieceGroup, backPieceGroup, tileInstanced], true);
+    expect(resolveBoardTileFromIntersections(frontHits)).toEqual({ col: 1, row: 4 });
+
+    // 3. Ray hitting the edge of tile B5 (through ignored shadow disc, missing slim cylinder) resolves cleanly via InstancedMesh
+    raycaster.set(new THREE.Vector3(fx + 0.35, 3, fz + 0.35), new THREE.Vector3(0, -1, 0));
+    const tileHits = raycaster.intersectObjects([frontPieceGroup, backPieceGroup, tileInstanced], true);
+    expect(resolveBoardTileFromIntersections(tileHits)).toEqual({ col: 1, row: 4 });
+
+    // 4. Hidden mesh is skipped so ray falls through to the underlying tile
+    frontMesh.visible = false;
+    raycaster.set(new THREE.Vector3(fx, 3, fz), new THREE.Vector3(0, -1, 0));
+    const hiddenHits = raycaster.intersectObjects([frontPieceGroup, tileInstanced], true);
+    expect(resolveBoardTileFromIntersections(hiddenHits)).toEqual({ col: 1, row: 4 });
+
+    // Cleanup test geometries/materials
+    frontMesh.geometry.dispose();
+    (frontMesh.material as THREE.Material).dispose();
+    shadowMesh.geometry.dispose();
+    (shadowMesh.material as THREE.Material).dispose();
+    backMesh.geometry.dispose();
+    (backMesh.material as THREE.Material).dispose();
+    tileInstanced.geometry.dispose();
+    (tileInstanced.material as THREE.Material).dispose();
   });
 
   it('supports configurable gamepad cursor deadzone (default 18%, down to 0%) & sensitivity with clamping and reset', () => {
