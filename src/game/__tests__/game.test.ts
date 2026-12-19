@@ -69,7 +69,13 @@ import {
 } from '../combatTransition';
 import { CombatSetup, PieceMoveAnimation } from '../types';
 import { SUPPORTED_2D_UNIT_IDS } from '../../components/twoD/unitArt2D';
-import { getTurnBannerDelayMs } from '../../components/ui/TurnBannerOverlay';
+import {
+  computeAiTurnDelayMs,
+  computeTurnBannerDelayMs,
+  MOVE_LANDING_SETTLE_MS,
+  TURN_BANNER_EXIT_MS,
+  TURN_BANNER_HOLD_MS,
+} from '../turnTiming';
 
 describe('Archon Core Rules & Board Logic', () => {
   it('initializes exactly 18 Light and 18 Dark units on authentic coordinates', () => {
@@ -1866,13 +1872,14 @@ describe('Turn Banner Sequencing & Audio Feedback', () => {
     expect(st.turnBannerSeq).toBe(seqAfterStart + 1);
     expect(st.turnBannerSource).toBe('move');
 
-    // 5. Immediate board spell (Shift Time) increments turnBannerSeq with source 'spell'
+    // 5. Immediate board spell (Shift Time) increments turnBannerSeq with source 'spell' and clears stale moveAnimation
     const seqAfterMove = st.turnBannerSeq;
     store.getState().beginSpell('shift_time');
     st = store.getState();
     expect(st.currentTurn).toBe('light');
     expect(st.turnBannerSeq).toBe(seqAfterMove + 1);
     expect(st.turnBannerSource).toBe('spell');
+    expect(st.moveAnimation).toBeNull();
 
     // 6. Resolving combat into a continuing board turn increments turnBannerSeq with source 'combat'
     const seqBeforeCombat = st.turnBannerSeq;
@@ -1944,9 +1951,61 @@ describe('Turn Banner Sequencing & Audio Feedback', () => {
     expect(st.turnBannerSeq).toBe(seqBeforeWin);
   });
 
-  it('provides staggered banner delays by source and safely invokes procedural turn sounds', () => {
-    expect(getTurnBannerDelayMs('new_game')).toBeLessThan(getTurnBannerDelayMs('move'));
-    expect(getTurnBannerDelayMs('combat')).toBeLessThan(getTurnBannerDelayMs('spell'));
+  it('waits for piece landing before showing turn banner and waits for banner exit before AI moves', () => {
+    const now = 10000;
+    const shortMove: PieceMoveAnimation = {
+      pieceId: 'light_knight_1',
+      path: [
+        { col: 1, row: 1 },
+        { col: 2, row: 1 },
+      ],
+      isTeleport: false,
+      startedAt: now,
+      durationMs: 300,
+    };
+    const longFly: PieceMoveAnimation = {
+      pieceId: 'light_phoenix',
+      path: [
+        { col: 0, row: 5 },
+        { col: 5, row: 5 },
+      ],
+      isTeleport: false,
+      startedAt: now,
+      durationMs: 680,
+    };
+    const teleportAnim: PieceMoveAnimation = {
+      pieceId: 'light_wizard',
+      path: [
+        { col: 0, row: 4 },
+        { col: 4, row: 4 },
+      ],
+      isTeleport: true,
+      startedAt: now,
+      durationMs: 450,
+    };
+
+    // Banner never triggers before the piece has landed on its destination tile
+    expect(computeTurnBannerDelayMs('move', shortMove, now)).toBe(300 + MOVE_LANDING_SETTLE_MS);
+    expect(computeTurnBannerDelayMs('move', longFly, now)).toBe(680 + MOVE_LANDING_SETTLE_MS);
+    expect(computeTurnBannerDelayMs('spell', teleportAnim, now)).toBe(450 + MOVE_LANDING_SETTLE_MS);
+    expect(computeTurnBannerDelayMs('new_game', null, now)).toBeLessThan(
+      computeTurnBannerDelayMs('spell', null, now)
+    );
+
+    // AI never executes its turn while the turn banner is still visible (hold + exit)
+    for (const [mode, source, anim] of [
+      ['1p_light', 'move', longFly],
+      ['1p_dark', 'spell', teleportAnim],
+      ['ai_vs_ai', 'move', shortMove],
+      ['1p_light', 'combat', null],
+    ] as const) {
+      const bannerStart = computeTurnBannerDelayMs(source, anim, now);
+      const bannerEnd = bannerStart + TURN_BANNER_HOLD_MS + TURN_BANNER_EXIT_MS;
+      const aiDelay = computeAiTurnDelayMs(mode, source, anim, now);
+      expect(aiDelay).toBeGreaterThan(bannerEnd);
+    }
+
+    // Procedural turn sounds execute cleanly in headless test env
     expect(() => soundManager.playTurnChange('light')).not.toThrow();
     expect(() => soundManager.playTurnChange('dark')).not.toThrow();
   });

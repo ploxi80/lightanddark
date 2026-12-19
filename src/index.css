@@ -541,11 +541,11 @@
 }
 
 .turn-banner-exit {
-  animation: turn-banner-exit 340ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: turn-banner-exit 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 .turn-banner-exit-fast {
-  animation: turn-banner-exit 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: turn-banner-exit 180ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 .turn-hud-pulse-light {

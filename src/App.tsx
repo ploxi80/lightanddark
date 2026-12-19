@@ -3,6 +3,7 @@ import { Canvas } from '@react-three/fiber';
 import { useArchonStore } from './game/store';
 import { useConnectedGamepads } from './game/gamepad';
 import { chooseBoardAiAction, computeCombatAiInput } from './game/ai';
+import { computeAiTurnDelayMs } from './game/turnTiming';
 import { CombatEvent } from './game/combatSim';
 import { soundManager } from './audio/sound';
 import { musicManager } from './audio/music';
@@ -62,6 +63,7 @@ export default function App() {
   const combatTransition = useArchonStore((s) => s.combatTransition);
   const enterCombatFromTransition = useArchonStore((s) => s.enterCombatFromTransition);
   const currentTurn = useArchonStore((s) => s.currentTurn);
+  const turnBannerSeq = useArchonStore((s) => s.turnBannerSeq);
   const gameMode = useArchonStore((s) => s.gameMode);
   const muted = useArchonStore((s) => s.muted);
   const musicVolume = useArchonStore((s) => s.musicVolume);
@@ -218,7 +220,7 @@ export default function App() {
     if (!st.isFactionAi(currentTurn)) return;
 
     st.setAiThinking(true);
-    const delayMs = gameMode === 'ai_vs_ai' ? 920 : 980;
+    const delayMs = computeAiTurnDelayMs(gameMode, st.turnBannerSource, st.moveAnimation);
     const timer = window.setTimeout(() => {
       const latest = useArchonStore.getState();
       if (latest.phase !== 'board' || latest.currentTurn !== currentTurn) {
@@ -265,7 +267,7 @@ export default function App() {
       window.clearTimeout(timer);
       useArchonStore.getState().setAiThinking(false);
     };
-  }, [phase, currentTurn, gameMode]);
+  }, [phase, currentTurn, gameMode, turnBannerSeq]);
 
   // Combat Event Sound Bridge
   const handleCombatEvents = useCallback((events: CombatEvent[]) => {

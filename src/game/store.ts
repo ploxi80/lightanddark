@@ -493,6 +493,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       spellTarget: null,
       validSpellCoords: [],
       spellPanelOpen: false,
+      moveAnimation: partialUpdates.moveAnimation ?? null,
       combatSetup: null,
       combatTransition: null,
       phase: victory ? 'gameover' : 'board',
@@ -1475,7 +1476,19 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
               tone: 'spell',
             },
           ],
-          consumed
+          {
+            ...consumed,
+            moveAnimation: {
+              pieceId: mover.id,
+              path: [
+                { col: mover.col, row: mover.row },
+                { col, row },
+              ],
+              isTeleport: true,
+              startedAt: performance.now(),
+              durationMs: 450,
+            },
+          }
         );
       }
     },

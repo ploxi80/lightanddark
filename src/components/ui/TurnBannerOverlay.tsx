@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useArchonStore } from '../../game/store';
 import { getLuminanceLabel } from '../../game/board';
 import { soundManager } from '../../audio/sound';
-import { Faction, TurnBannerSource } from '../../game/types';
+import {
+  computeTurnBannerDelayMs,
+  TURN_BANNER_EXIT_FAST_MS,
+  TURN_BANNER_EXIT_MS,
+  TURN_BANNER_HOLD_MS,
+} from '../../game/turnTiming';
+import { Faction } from '../../game/types';
 
 interface ActiveBannerSnapshot {
   seq: number;
@@ -37,23 +43,7 @@ const DARK_SPARKS: ReadonlyArray<{ x: string; y: string; color: string; size: nu
   { x: '24px', y: '-66px', color: '#c084fc', size: 4, delay: 8 },
 ];
 
-export function getTurnBannerDelayMs(source: TurnBannerSource | null): number {
-  switch (source) {
-    case 'new_game':
-      return 60;
-    case 'combat':
-      return 100;
-    case 'spell':
-      return 260;
-    case 'move':
-    default:
-      return 250;
-  }
-}
-
-const BANNER_HOLD_TOTAL_MS = 840;
-const BANNER_EXIT_MS = 340;
-const BANNER_EXIT_FAST_MS = 200;
+export { computeTurnBannerDelayMs };
 
 const LightTurnEmblem: React.FC = () => (
   <svg
@@ -345,7 +335,8 @@ export const TurnBannerOverlay: React.FC = () => {
     lastTriggeredSeqRef.current = turnBannerSeq;
     clearTimers();
 
-    const delayMs = getTurnBannerDelayMs(turnBannerSource);
+    const currentState = useArchonStore.getState();
+    const delayMs = computeTurnBannerDelayMs(turnBannerSource, currentState.moveAnimation);
 
     startTimerRef.current = window.setTimeout(() => {
       startTimerRef.current = null;
@@ -373,8 +364,8 @@ export const TurnBannerOverlay: React.FC = () => {
         exitTimerRef.current = window.setTimeout(() => {
           exitTimerRef.current = null;
           setActive(null);
-        }, BANNER_EXIT_MS);
-      }, BANNER_HOLD_TOTAL_MS);
+        }, TURN_BANNER_EXIT_MS);
+      }, TURN_BANNER_HOLD_MS);
     }, delayMs);
 
     return () => {
@@ -399,7 +390,7 @@ export const TurnBannerOverlay: React.FC = () => {
     exitTimerRef.current = window.setTimeout(() => {
       exitTimerRef.current = null;
       setActive(null);
-    }, BANNER_EXIT_FAST_MS);
+    }, TURN_BANNER_EXIT_FAST_MS);
   }, [active, stage, selectedPieceId, spellPanelOpen]);
 
   if (!active || phase !== 'board') return null;
