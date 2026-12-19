@@ -1,5 +1,6 @@
 export type Faction = 'light' | 'dark';
 export type Side = Faction | 'elemental';
+export type TurnBannerSource = 'new_game' | 'move' | 'spell' | 'combat';
 
 export type GamePhase =
   | 'menu'

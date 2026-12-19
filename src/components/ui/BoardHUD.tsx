@@ -32,6 +32,7 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
   const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
   const logs = useArchonStore((s) => s.logs);
   const aiThinking = useArchonStore((s) => s.aiThinking);
+  const turnBannerSeq = useArchonStore((s) => s.turnBannerSeq);
   const isHumanTurn = useArchonStore((s) => s.isHumanTurn);
   const setSpellPanelOpen = useArchonStore((s) => s.setSpellPanelOpen);
 
@@ -57,8 +58,11 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
       <div className="flex flex-wrap items-start justify-between gap-2 lg:grid lg:grid-cols-[1fr_auto_1fr]">
         {/* Turn & Score Banner */}
         <div
+          key={`hud-turn-${turnBannerSeq}`}
           className={`pointer-events-auto lg:justify-self-start rounded-2xl px-4 py-2.5 flex items-center gap-4 ${
-            isLightTurn ? 'panel-light' : 'panel-dark'
+            isLightTurn
+              ? 'panel-light turn-hud-pulse-light'
+              : 'panel-dark turn-hud-pulse-dark'
           }`}
         >
           <div className="min-w-[176px]">

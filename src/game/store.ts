@@ -23,6 +23,7 @@ import {
   RenderMode,
   SpellId,
   SpellTargetState,
+  TurnBannerSource,
   VictoryState,
 } from './types';
 import { createInitialPieces, getOppositeFaction, getUnitDef } from './units';
@@ -260,6 +261,9 @@ export interface ArchonStore {
   moveAnimation: PieceMoveAnimation | null;
   recentMoves: BoardMoveRecord[];
   aiThinking: boolean;
+  turnBannerSeq: number;
+  turnBannerSource: TurnBannerSource | null;
+  turnBannerPeak: Faction | null;
 
   // Combat & Victory
   combatSetup: CombatSetup | null;
@@ -431,6 +435,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     let pendingPeakReverse = partialUpdates.pendingPeakReverse ?? state.pendingPeakReverse;
     let cycleTurn = state.cycleTurn;
     let noCombatCycles = hadCombat ? 0 : state.noCombatCycles;
+    let peakTriggered: Faction | null = null;
     const logsToAdd = [...extraLogs];
 
     if (isEndOfCycle) {
@@ -448,6 +453,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       luminanceDirection = adv.luminanceDirection;
       pendingPeakReverse = adv.pendingPeakReverse;
       pieces = adv.pieces;
+      peakTriggered = adv.peakTriggered;
       for (const ev of adv.events) {
         logsToAdd.push({
           text: ev,
@@ -467,6 +473,11 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     }));
 
     const nextLogs = [...appendedLogs.reverse(), ...state.logs].slice(0, 40);
+    const turnBannerSource: TurnBannerSource = hadCombat
+      ? 'combat'
+      : partialUpdates.spellsUsed !== undefined
+      ? 'spell'
+      : 'move';
 
     set({
       ...partialUpdates,
@@ -488,6 +499,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       canResumeGame: false,
       resumePhase: null,
       victory,
+      turnBannerSeq: victory ? state.turnBannerSeq : state.turnBannerSeq + 1,
+      turnBannerSource: victory ? state.turnBannerSource : turnBannerSource,
+      turnBannerPeak: victory ? null : peakTriggered,
       logs: nextLogs,
       nextLogId,
       stats: {
@@ -545,6 +559,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     moveAnimation: null,
     recentMoves: [],
     aiThinking: false,
+    turnBannerSeq: 0,
+    turnBannerSource: null,
+    turnBannerPeak: null,
 
     combatSetup: null,
     combatTransition: null,
@@ -598,6 +615,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         moveAnimation: null,
         recentMoves: [],
         aiThinking: false,
+        turnBannerSeq: state.turnBannerSeq + 1,
+        turnBannerSource: 'new_game',
+        turnBannerPeak: null,
         combatSetup: null,
         combatTransition: null,
         lastCombatOutcome: null,

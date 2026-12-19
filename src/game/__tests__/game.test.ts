@@ -69,6 +69,7 @@ import {
 } from '../combatTransition';
 import { CombatSetup, PieceMoveAnimation } from '../types';
 import { SUPPORTED_2D_UNIT_IDS } from '../../components/twoD/unitArt2D';
+import { getTurnBannerDelayMs } from '../../components/ui/TurnBannerOverlay';
 
 describe('Archon Core Rules & Board Logic', () => {
   it('initializes exactly 18 Light and 18 Dark units on authentic coordinates', () => {
@@ -1821,5 +1822,132 @@ describe('Arena Aim Mode (Free 360° vs Classic 8-Way)', () => {
     expect(useArchonStore.getState().aimMode).toBe('eight_way');
     useArchonStore.getState().setAimMode('free');
     expect(useArchonStore.getState().aimMode).toBe('free');
+  });
+});
+
+describe('Turn Banner Sequencing & Audio Feedback', () => {
+  it('increments turnBannerSeq on new game, moves, spells, and combat resolution — but never on cancel, resume, or gameover', () => {
+    const store = useArchonStore;
+
+    // 1. New game starts with Light's Turn banner
+    const seqBeforeStart = store.getState().turnBannerSeq;
+    store.getState().startNewGame({ gameMode: '2p_local' });
+    let st = store.getState();
+    expect(st.phase).toBe('board');
+    expect(st.currentTurn).toBe('light');
+    expect(st.turnBannerSeq).toBe(seqBeforeStart + 1);
+    expect(st.turnBannerSource).toBe('new_game');
+    expect(st.turnBannerPeak).toBeNull();
+
+    // 2. Cancelling a spell must NOT re-trigger the turn banner
+    const seqAfterStart = st.turnBannerSeq;
+    store.getState().beginSpell('teleport');
+    expect(store.getState().phase).toBe('spell_target');
+    store.getState().ceaseConjuring();
+    expect(store.getState().phase).toBe('board');
+    expect(store.getState().turnBannerSeq).toBe(seqAfterStart);
+
+    // 3. Returning to menu & resuming must NOT re-trigger the turn banner
+    store.getState().returnToMenu();
+    expect(store.getState().phase).toBe('menu');
+    store.getState().resumeGame();
+    expect(store.getState().phase).toBe('board');
+    expect(store.getState().turnBannerSeq).toBe(seqAfterStart);
+
+    // 4. Normal move increments turnBannerSeq with source 'move'
+    const knight = store
+      .getState()
+      .pieces.find((p) => p.faction === 'light' && p.unitId === 'knight' && p.alive)!;
+    const reachable = getReachableTiles(knight, store.getState().pieces);
+    expect(reachable.length).toBeGreaterThan(0);
+    store.getState().executeMove(knight.id, reachable[0].col, reachable[0].row, reachable[0].path);
+    st = store.getState();
+    expect(st.currentTurn).toBe('dark');
+    expect(st.turnBannerSeq).toBe(seqAfterStart + 1);
+    expect(st.turnBannerSource).toBe('move');
+
+    // 5. Immediate board spell (Shift Time) increments turnBannerSeq with source 'spell'
+    const seqAfterMove = st.turnBannerSeq;
+    store.getState().beginSpell('shift_time');
+    st = store.getState();
+    expect(st.currentTurn).toBe('light');
+    expect(st.turnBannerSeq).toBe(seqAfterMove + 1);
+    expect(st.turnBannerSource).toBe('spell');
+
+    // 6. Resolving combat into a continuing board turn increments turnBannerSeq with source 'combat'
+    const seqBeforeCombat = st.turnBannerSeq;
+    const lightPhoenix = st.pieces.find((p) => p.faction === 'light' && p.unitId === 'phoenix')!;
+    const darkGoblin = st.pieces.find((p) => p.faction === 'dark' && p.unitId === 'goblin')!;
+    const setup: CombatSetup = {
+      tile: { col: darkGoblin.col, row: darkGoblin.row },
+      tileLabel: 'H1',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: lightPhoenix.id,
+        unitId: lightPhoenix.unitId,
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 0,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: darkGoblin.id,
+        unitId: darkGoblin.unitId,
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 5,
+        maxHp: 5,
+        colorBonus: 0,
+        isElemental: false,
+      },
+    };
+    store.setState({ phase: 'combat', combatSetup: setup });
+    store.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 10,
+      defenderRemainingHp: 0,
+      durationSec: 4,
+    });
+    st = store.getState();
+    expect(st.phase).toBe('board');
+    expect(st.currentTurn).toBe('dark');
+    expect(st.turnBannerSeq).toBe(seqBeforeCombat + 1);
+    expect(st.turnBannerSource).toBe('combat');
+
+    // 7. Winning move / combat reaching gameover must NOT trigger a turn banner
+    const seqBeforeWin = st.turnBannerSeq;
+    const remainingDark = st.pieces.filter((p) => p.faction === 'dark' && p.alive);
+    const lastDark = remainingDark[0];
+    const prunedPieces = st.pieces.map((p) =>
+      p.faction === 'dark' && p.id !== lastDark.id ? { ...p, alive: false } : p
+    );
+    store.setState({
+      pieces: prunedPieces,
+      phase: 'combat',
+      currentTurn: 'light',
+      combatSetup: {
+        ...setup,
+        defender: { ...setup.defender, pieceId: lastDark.id, unitId: lastDark.unitId },
+      },
+    });
+    store.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 9,
+      defenderRemainingHp: 0,
+      durationSec: 3,
+    });
+    st = store.getState();
+    expect(st.phase).toBe('gameover');
+    expect(st.victory?.winner).toBe('light');
+    expect(st.turnBannerSeq).toBe(seqBeforeWin);
+  });
+
+  it('provides staggered banner delays by source and safely invokes procedural turn sounds', () => {
+    expect(getTurnBannerDelayMs('new_game')).toBeLessThan(getTurnBannerDelayMs('move'));
+    expect(getTurnBannerDelayMs('combat')).toBeLessThan(getTurnBannerDelayMs('spell'));
+    expect(() => soundManager.playTurnChange('light')).not.toThrow();
+    expect(() => soundManager.playTurnChange('dark')).not.toThrow();
   });
 });

@@ -131,6 +131,28 @@ class SoundManager {
     this.playTone(520, 0.07, 'triangle', 0.08, 660);
   }
 
+  /**
+   * Short, atmospheric turn-change stinger for Light's Turn & Dark's Turn.
+   * - Light: radiant ascending crystalline bell chord with airy shimmer
+   * - Dark: deep resonant obsidian/bronze shadow toll with dark metallic overtone
+   */
+  playTurnChange(faction: Faction): void {
+    if (faction === 'light') {
+      this.playSweptNoise(0.22, 0.042, 950, 2900, 1.8);
+      this.playTone(587.33, 0.28, 'sine', 0.095, undefined, 0); // D5
+      this.playTone(880.0, 0.3, 'sine', 0.085, undefined, 0.055); // A5
+      this.playTone(1174.66, 0.38, 'triangle', 0.065, undefined, 0.11); // D6 shimmer
+      this.playTone(1760.0, 0.24, 'sine', 0.032, undefined, 0.13); // A6 crystal sparkle
+      return;
+    }
+
+    this.playSweptNoise(0.26, 0.052, 1050, 240, 1.5);
+    this.playTone(164.81, 0.38, 'triangle', 0.115, 155.56, 0); // E3 -> D#3 dark resonance
+    this.playTone(123.47, 0.44, 'sine', 0.12, 110.0, 0.045); // B2 -> A2 deep thrum
+    this.playMetallicPartial(493.88, 0.34, 0.04, 'triangle', 0.02); // B4 bronze sheen
+    this.playMetallicPartial(740.0, 0.26, 0.025, 'sine', 0.05); // F#5 subtle overtone
+  }
+
   playMove(isTeleport = false): void {
     if (isTeleport) {
       this.playTone(280, 0.32, 'sine', 0.13, 1180);

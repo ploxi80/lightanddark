@@ -19,6 +19,7 @@ import { CombatArena2DView } from './components/twoD/CombatArena2DView';
 import { MainMenu } from './components/ui/MainMenu';
 import { BoardHUD } from './components/ui/BoardHUD';
 import { CombatIntroOverlay } from './components/ui/CombatIntroOverlay';
+import { TurnBannerOverlay } from './components/ui/TurnBannerOverlay';
 import { SpellPanel } from './components/ui/SpellPanel';
 import { CombatHUD } from './components/ui/CombatHUD';
 import { VictoryOverlay } from './components/ui/VictoryOverlay';
@@ -217,7 +218,7 @@ export default function App() {
     if (!st.isFactionAi(currentTurn)) return;
 
     st.setAiThinking(true);
-    const delayMs = gameMode === 'ai_vs_ai' ? 520 : 680;
+    const delayMs = gameMode === 'ai_vs_ai' ? 920 : 980;
     const timer = window.setTimeout(() => {
       const latest = useArchonStore.getState();
       if (latest.phase !== 'board' || latest.currentTurn !== currentTurn) {
@@ -342,6 +343,9 @@ export default function App() {
       ) : (
         <Board2DView />
       )}
+
+      {/* Cinematic Turn Change Banner ("Light's Turn" / "Dark's Turn" for 3D & 2D modes) */}
+      <TurnBannerOverlay />
 
       {/* Cinematic Combat Intro Overlay ("VS" Showdown for both 3D & 2D modes) */}
       <CombatIntroOverlay />
