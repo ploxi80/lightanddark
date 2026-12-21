@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useArchonStore } from './game/store';
 import { useConnectedGamepads } from './game/gamepad';
 import { chooseBoardAiAction, computeCombatAiInput } from './game/ai';
@@ -7,16 +6,8 @@ import { computeAiTurnDelayMs } from './game/turnTiming';
 import { CombatEvent } from './game/combatSim';
 import { soundManager } from './audio/sound';
 import { musicManager } from './audio/music';
-import { disposeCachedTextures } from './components/three/textures';
-import { disposeModelGeometries } from './components/three/models/geometryUtils';
-import { disposePieceCache } from './components/three/pieceGeometryCache';
-import { disposeArenaCache } from './components/three/arenaGeometryCache';
-import { BoardScene } from './components/three/BoardScene';
-import { CameraRig } from './components/three/CameraRig';
-import { CombatArenaScene, CombatHudSnapshot } from './components/three/CombatArenaScene';
-import { PerfOverlay, PerfSampler } from './components/three/PerfMonitor';
-import { Board2DView } from './components/twoD/Board2DView';
-import { CombatArena2DView } from './components/twoD/CombatArena2DView';
+import type { CombatHudSnapshot } from './components/three/CombatArenaScene';
+import { PerfOverlay } from './components/three/PerfMonitor';
 import { MainMenu } from './components/ui/MainMenu';
 import { BoardHUD } from './components/ui/BoardHUD';
 import { CombatIntroOverlay } from './components/ui/CombatIntroOverlay';
@@ -30,6 +21,20 @@ import { GamepadSettingsModal } from './components/ui/GamepadSettingsModal';
 import { PrivacyModal } from './components/ui/PrivacyModal';
 import { SplashScreen } from './components/ui/SplashScreen';
 import { MagicCircleCursor } from './components/ui/MagicCircleCursor';
+
+const LazyViewport3D = React.lazy(() => import('./components/three/Viewport3D'));
+const LazyBoard2DView = React.lazy(() =>
+  import('./components/twoD/Board2DView').then((m) => ({ default: m.Board2DView }))
+);
+const LazyCombatArena2DView = React.lazy(() =>
+  import('./components/twoD/CombatArena2DView').then((m) => ({ default: m.CombatArena2DView }))
+);
+
+const ViewportFallback: React.FC = () => (
+  <div className="fixed inset-0 flex items-center justify-center bg-[#09080f] text-amber-200/80 font-display text-sm tracking-[0.22em] uppercase">
+    Lade Spielfeld…
+  </div>
+);
 
 const CombatHudBridge: React.FC<{
   hudSetterRef: React.MutableRefObject<((snap: CombatHudSnapshot | null) => void) | null>;
@@ -57,7 +62,6 @@ const CombatHudBridge: React.FC<{
 };
 
 export default function App() {
-  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const renderMode = useArchonStore((s) => s.renderMode);
   const phase = useArchonStore((s) => s.phase);
   const combatTransition = useArchonStore((s) => s.combatTransition);
@@ -70,12 +74,12 @@ export default function App() {
   const soundVolume = useArchonStore((s) => s.soundVolume);
   const settingsOpen = useArchonStore((s) => s.settingsOpen);
   const privacyOpen = useArchonStore((s) => s.privacyOpen);
+  const rulesOpen = useArchonStore((s) => s.rulesOpen);
+  const gameOptionsOpen = useArchonStore((s) => s.gameOptionsOpen);
   const gameSessionId = useArchonStore((s) => s.gameSessionId);
   const moveAnimation = useArchonStore((s) => s.moveAnimation);
   const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
-  const totalSpellsCast = useArchonStore(
-    (s) => s.stats.lightSpellsCast + s.stats.darkSpellsCast
-  );
+  const lastSpellCast = useArchonStore((s) => s.lastSpellCast);
 
   const shakeRef = useRef(0);
   const perfDomRef = useRef<HTMLDivElement>(null);
@@ -84,9 +88,24 @@ export default function App() {
   const [combatPaused, setCombatPaused] = useState(false);
   const connectedGamepads = useConnectedGamepads();
 
+  const anyModalOpen = settingsOpen || privacyOpen || rulesOpen || gameOptionsOpen;
+
   const handleHudUpdate = useCallback((snap: CombatHudSnapshot) => {
     hudSetterRef.current?.(snap);
   }, []);
+
+  // Warm-prefetch active renderer chunk in the background while on SplashScreen
+  useEffect(() => {
+    if (unlocked) return;
+    const timer = window.setTimeout(() => {
+      if (renderMode === '3d') {
+        void import('./components/three/Viewport3D');
+      } else {
+        void import('./components/twoD/Board2DView');
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [unlocked, renderMode]);
 
   // Sync audio mute & separate music/SFX volumes
   useEffect(() => {
@@ -107,15 +126,13 @@ export default function App() {
     musicManager.syncState(unlocked, phase, gameSessionId);
   }, [unlocked, phase, gameSessionId]);
 
-  // Cleanly dispose cached procedural CanvasTextures & Geometries on full unmount
+  // Reset stale pause state & combat HUD snapshot whenever leaving combat (fixes Menu -> Resume bug!)
   useEffect(() => {
-    return () => {
-      disposeCachedTextures();
-      disposeModelGeometries();
-      disposeArenaCache();
-      disposePieceCache();
-    };
-  }, []);
+    if (phase !== 'combat') {
+      setCombatPaused(false);
+      hudSetterRef.current?.(null);
+    }
+  }, [phase]);
 
   // Audio feedback for board state transitions
   useEffect(() => {
@@ -130,11 +147,19 @@ export default function App() {
     }
   }, [moveAnimation]);
 
+  // Single authoritative spell SFX hook (plays bespoke heal/imprison/shift/generic once for both Human & AI!)
   useEffect(() => {
-    if (totalSpellsCast > 0) {
-      soundManager.playSpellCast('generic');
-    }
-  }, [totalSpellsCast]);
+    if (!lastSpellCast) return;
+    const kind =
+      lastSpellCast.spellId === 'heal'
+        ? 'heal'
+        : lastSpellCast.spellId === 'imprison'
+        ? 'imprison'
+        : lastSpellCast.spellId === 'shift_time'
+        ? 'shift'
+        : 'generic';
+    soundManager.playSpellCast(kind);
+  }, [lastSpellCast?.seq]);
 
   // Single authoritative combat transition scheduler (3D & 2D synchronized with audio & VS overlay)
   useEffect(() => {
@@ -213,9 +238,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Board Strategy AI Turn Scheduler
+  // Board Strategy AI Turn Scheduler (pauses cleanly while any modal is open!)
   useEffect(() => {
-    if (phase !== 'board') return;
+    if (phase !== 'board' || anyModalOpen) return;
     const st = useArchonStore.getState();
     if (!st.isFactionAi(currentTurn)) return;
 
@@ -223,7 +248,14 @@ export default function App() {
     const delayMs = computeAiTurnDelayMs(gameMode, st.turnBannerSource, st.moveAnimation);
     const timer = window.setTimeout(() => {
       const latest = useArchonStore.getState();
-      if (latest.phase !== 'board' || latest.currentTurn !== currentTurn) {
+      if (
+        latest.phase !== 'board' ||
+        latest.currentTurn !== currentTurn ||
+        latest.rulesOpen ||
+        latest.settingsOpen ||
+        latest.privacyOpen ||
+        latest.gameOptionsOpen
+      ) {
         latest.setAiThinking(false);
         return;
       }
@@ -236,7 +268,8 @@ export default function App() {
         latest.spellsUsed,
         latest.homePpDrain,
         latest.difficulty,
-        latest.recentMoves
+        latest.recentMoves,
+        latest.pendingPeakReverse
       );
 
       latest.setAiThinking(false);
@@ -245,15 +278,6 @@ export default function App() {
       if (action.kind === 'move') {
         latest.executeMove(action.pieceId, action.toCol, action.toRow, action.path);
       } else {
-        soundManager.playSpellCast(
-          action.spellId === 'heal'
-            ? 'heal'
-            : action.spellId === 'imprison'
-            ? 'imprison'
-            : action.spellId === 'shift_time'
-            ? 'shift'
-            : 'generic'
-        );
         latest.executeAiSpell(action.spellId, {
           firstPieceId: action.firstPieceId,
           secondPieceId: action.secondPieceId,
@@ -267,7 +291,7 @@ export default function App() {
       window.clearTimeout(timer);
       useArchonStore.getState().setAiThinking(false);
     };
-  }, [phase, currentTurn, gameMode, turnBannerSeq]);
+  }, [phase, currentTurn, gameMode, turnBannerSeq, anyModalOpen]);
 
   // Combat Event Sound Bridge
   const handleCombatEvents = useCallback((events: CombatEvent[]) => {
@@ -315,41 +339,32 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      {renderMode === '3d' ? (
-        <Canvas
-          shadows={graphicsQuality === 'high'}
-          dpr={graphicsQuality === 'high' ? [1, 1.5] : [1, 1]}
-          camera={{ position: [-8.8, 9.8, 8.6], fov: 42, near: 0.1, far: 100 }}
-        >
-          {isCombat ? (
-            <CombatArenaScene
-              shakeRef={shakeRef}
-              onHudUpdate={handleHudUpdate}
-              onCombatEvents={handleCombatEvents}
-              aiController={computeCombatAiInput}
-              pausedExternal={combatPaused || settingsOpen || privacyOpen}
-            />
-          ) : (
-            <BoardScene />
-          )}
-          <CameraRig shakeRef={shakeRef} />
-          <PerfSampler domRef={perfDomRef} />
-        </Canvas>
-      ) : isCombat ? (
-        <CombatArena2DView
-          onHudUpdate={handleHudUpdate}
-          onCombatEvents={handleCombatEvents}
-          aiController={computeCombatAiInput}
-          pausedExternal={combatPaused || settingsOpen || privacyOpen}
-        />
-      ) : (
-        <Board2DView />
-      )}
+      <Suspense fallback={<ViewportFallback />}>
+        {renderMode === '3d' ? (
+          <LazyViewport3D
+            isCombat={isCombat}
+            shakeRef={shakeRef}
+            perfDomRef={perfDomRef}
+            onHudUpdate={handleHudUpdate}
+            onCombatEvents={handleCombatEvents}
+            pausedExternal={combatPaused || anyModalOpen}
+          />
+        ) : isCombat ? (
+          <LazyCombatArena2DView
+            onHudUpdate={handleHudUpdate}
+            onCombatEvents={handleCombatEvents}
+            aiController={computeCombatAiInput}
+            pausedExternal={combatPaused || anyModalOpen}
+          />
+        ) : (
+          <LazyBoard2DView />
+        )}
+      </Suspense>
 
       {/* Cinematic Turn Change Banner ("Light's Turn" / "Dark's Turn" for 3D & 2D modes) */}
       <TurnBannerOverlay />
 
-      {/* Cinematic Combat Intro Overlay ("VS" Showdown for both 3D & 2D modes) */}
+      {/* Cinematic Combat Intro Overlay ("VS" Showdown + Arcane Portal Iris for both 3D & 2D modes) */}
       <CombatIntroOverlay />
 
       {/* UI Overlays */}

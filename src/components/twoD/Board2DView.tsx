@@ -18,14 +18,6 @@ const SHIFT_TILE_GRADIENTS = [
   'linear-gradient(135deg, #432766 0%, #2f184c 100%)', // 5: Full Dark
 ] as const;
 
-interface AnimatedPosState {
-  pieceId: string;
-  col: number;
-  row: number;
-  scale: number;
-  opacity: number;
-}
-
 export const Board2DView: React.FC = () => {
   const phase = useArchonStore((s) => s.phase);
   const pieces = useArchonStore((s) => s.pieces);
@@ -41,18 +33,53 @@ export const Board2DView: React.FC = () => {
   const selectTile = useArchonStore((s) => s.selectTile);
   const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
 
-  const [animOverride, setAnimOverride] = useState<AnimatedPosState | null>(null);
   const [transitionStage, setTransitionStage] = useState<CombatTransitionStage | null>(null);
+  const pieceElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const animatedPieceIdRef = useRef<string | null>(null);
   const rafRef = useRef<number>(0);
 
-  // Smooth walk-path, teleport & combat-transition approach animation loop (never snaps attacker back!)
+  // Zero-re-render 60 FPS DOM-ref animation loop for walk-path, teleport & combat-transition approach!
   useEffect(() => {
+    const resetPieceStyle = (pieceId: string | null) => {
+      if (!pieceId) return;
+      const el = pieceElsRef.current.get(pieceId);
+      if (!el) return;
+      const p = useArchonStore.getState().pieces.find((x) => x.id === pieceId);
+      if (p) {
+        el.style.left = `${(p.col / BOARD_SIZE) * 100}%`;
+        el.style.top = `${(p.row / BOARD_SIZE) * 100}%`;
+      }
+      el.style.transform = '';
+      el.style.opacity = '';
+      el.style.zIndex = '';
+      el.style.transition = '';
+    };
+
+    const applyPieceStyle = (
+      pieceId: string,
+      col: number,
+      row: number,
+      scale: number,
+      opacity: number
+    ) => {
+      const el = pieceElsRef.current.get(pieceId);
+      if (!el) return;
+      animatedPieceIdRef.current = pieceId;
+      el.style.transition = 'none';
+      el.style.left = `${(col / BOARD_SIZE) * 100}%`;
+      el.style.top = `${(row / BOARD_SIZE) * 100}%`;
+      el.style.transform = `scale(${scale.toFixed(4)})`;
+      el.style.opacity = opacity.toFixed(3);
+      el.style.zIndex = '30';
+    };
+
     const inTransition = phase === 'transition' && combatSetup !== null && combatTransition !== null;
 
     if (!inTransition) {
       setTransitionStage(null);
       if (!moveAnimation || moveAnimation.path.length < 2) {
-        setAnimOverride(null);
+        resetPieceStyle(animatedPieceIdRef.current);
+        animatedPieceIdRef.current = null;
         return;
       }
 
@@ -60,7 +87,8 @@ export const Board2DView: React.FC = () => {
         const elapsed = performance.now() - moveAnimation.startedAt;
         const t = Math.max(0, Math.min(1, elapsed / moveAnimation.durationMs));
         if (t >= 1) {
-          setAnimOverride(null);
+          resetPieceStyle(moveAnimation.pieceId);
+          animatedPieceIdRef.current = null;
           return;
         }
 
@@ -69,22 +97,12 @@ export const Board2DView: React.FC = () => {
           const to = moveAnimation.path[moveAnimation.path.length - 1];
           if (t < 0.5) {
             const p = t * 2;
-            setAnimOverride({
-              pieceId: moveAnimation.pieceId,
-              col: from.col,
-              row: from.row,
-              scale: Math.max(0.15, 1 - p * 0.85),
-              opacity: Math.max(0.15, 1 - p * 0.85),
-            });
+            const s = Math.max(0.15, 1 - p * 0.85);
+            applyPieceStyle(moveAnimation.pieceId, from.col, from.row, s, s);
           } else {
             const p = (t - 0.5) * 2;
-            setAnimOverride({
-              pieceId: moveAnimation.pieceId,
-              col: to.col,
-              row: to.row,
-              scale: 0.15 + p * 0.85,
-              opacity: 0.15 + p * 0.85,
-            });
+            const s = 0.15 + p * 0.85;
+            applyPieceStyle(moveAnimation.pieceId, to.col, to.row, s, s);
           }
         } else {
           const segs = moveAnimation.path.length - 1;
@@ -94,20 +112,24 @@ export const Board2DView: React.FC = () => {
           const a = moveAnimation.path[segIdx];
           const b = moveAnimation.path[segIdx + 1];
           const hop = Math.sin(localT * Math.PI) * 0.14;
-          setAnimOverride({
-            pieceId: moveAnimation.pieceId,
-            col: a.col + (b.col - a.col) * localT,
-            row: a.row + (b.row - a.row) * localT,
-            scale: 1 + hop,
-            opacity: 1,
-          });
+          applyPieceStyle(
+            moveAnimation.pieceId,
+            a.col + (b.col - a.col) * localT,
+            a.row + (b.row - a.row) * localT,
+            1 + hop,
+            1
+          );
         }
 
         rafRef.current = window.requestAnimationFrame(tickNormal);
       };
 
       rafRef.current = window.requestAnimationFrame(tickNormal);
-      return () => window.cancelAnimationFrame(rafRef.current);
+      return () => {
+        window.cancelAnimationFrame(rafRef.current);
+        resetPieceStyle(animatedPieceIdRef.current);
+        animatedPieceIdRef.current = null;
+      };
     }
 
     // Combat Transition Mode: attacker moves to defender and stays locked on target tile through ascend/clash
@@ -131,22 +153,12 @@ export const Board2DView: React.FC = () => {
             const from = moveAnimation.path[0];
             if (t < 0.5) {
               const p = t * 2;
-              setAnimOverride({
-                pieceId: moveAnimation.pieceId,
-                col: from.col,
-                row: from.row,
-                scale: Math.max(0.15, 1 - p * 0.85),
-                opacity: Math.max(0.15, 1 - p * 0.85),
-              });
+              const s = Math.max(0.15, 1 - p * 0.85);
+              applyPieceStyle(moveAnimation.pieceId, from.col, from.row, s, s);
             } else {
               const p = (t - 0.5) * 2;
-              setAnimOverride({
-                pieceId: moveAnimation.pieceId,
-                col: arrivalCol,
-                row: targetRow,
-                scale: 0.15 + p * 0.85,
-                opacity: 0.15 + p * 0.85,
-              });
+              const s = 0.15 + p * 0.85;
+              applyPieceStyle(moveAnimation.pieceId, arrivalCol, targetRow, s, s);
             }
           } else {
             const segs = moveAnimation.path.length - 1;
@@ -157,27 +169,25 @@ export const Board2DView: React.FC = () => {
             const b = moveAnimation.path[segIdx + 1];
             const destCol = segIdx === segs - 1 ? arrivalCol : b.col;
             const hop = Math.sin(localT * Math.PI) * 0.14;
-            setAnimOverride({
-              pieceId: moveAnimation.pieceId,
-              col: a.col + (destCol - a.col) * localT,
-              row: a.row + (b.row - a.row) * localT,
-              scale: 1 + hop,
-              opacity: 1,
-            });
+            applyPieceStyle(
+              moveAnimation.pieceId,
+              a.col + (destCol - a.col) * localT,
+              a.row + (b.row - a.row) * localT,
+              1 + hop,
+              1
+            );
           }
         } else {
           // Ascend & Clash: remain anchored at contested tile and lift smoothly into the 2D VS stage
           const liftFade = Math.max(0, 1 - sample.ascendEased * 1.45);
-          setAnimOverride({
-            pieceId: moveAnimation.pieceId,
-            col: arrivalCol,
-            row: targetRow - sample.ascendEased * 0.45,
-            scale: 1 + sample.ascendEased * 0.35,
-            opacity: liftFade,
-          });
+          applyPieceStyle(
+            moveAnimation.pieceId,
+            arrivalCol,
+            targetRow - sample.ascendEased * 0.45,
+            1 + sample.ascendEased * 0.35,
+            liftFade
+          );
         }
-      } else {
-        setAnimOverride(null);
       }
 
       if (!sample.isComplete) {
@@ -186,7 +196,11 @@ export const Board2DView: React.FC = () => {
     };
 
     rafRef.current = window.requestAnimationFrame(tickTransition);
-    return () => window.cancelAnimationFrame(rafRef.current);
+    return () => {
+      window.cancelAnimationFrame(rafRef.current);
+      resetPieceStyle(animatedPieceIdRef.current);
+      animatedPieceIdRef.current = null;
+    };
   }, [phase, moveAnimation, combatSetup, combatTransition]);
 
   const livingPieces = useMemo(() => pieces.filter((p) => p.alive), [pieces]);
@@ -505,23 +519,12 @@ export const Board2DView: React.FC = () => {
               )}
 
             {livingPieces.map((piece) => {
-              const isAnimating = animOverride?.pieceId === piece.id;
               const isTransitionDefender =
                 phase === 'transition' &&
                 combatSetup !== null &&
                 combatSetup.defender.pieceId === piece.id;
-              const col = isAnimating ? animOverride.col : piece.col;
-              const row = isAnimating ? animOverride.row : piece.row;
-              const scale = isAnimating
-                ? animOverride.scale
-                : isTransitionDefender && isTransitionAscend
-                ? 1.3
-                : 1;
-              const opacity = isAnimating
-                ? animOverride.opacity
-                : isTransitionDefender && isTransitionAscend
-                ? 0
-                : 1;
+              const scale = isTransitionDefender && isTransitionAscend ? 1.3 : 1;
+              const opacity = isTransitionDefender && isTransitionAscend ? 0 : 1;
 
               const tile = getTile(piece.col, piece.row);
               const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
@@ -539,20 +542,22 @@ export const Board2DView: React.FC = () => {
               return (
                 <div
                   key={piece.id}
+                  ref={(el) => {
+                    if (el) pieceElsRef.current.set(piece.id, el);
+                    else pieceElsRef.current.delete(piece.id);
+                  }}
                   style={{
-                    left: `${(col / BOARD_SIZE) * 100}%`,
-                    top: `${(row / BOARD_SIZE) * 100}%`,
+                    left: `${(piece.col / BOARD_SIZE) * 100}%`,
+                    top: `${(piece.row / BOARD_SIZE) * 100}%`,
                     width: `${100 / BOARD_SIZE}%`,
                     height: `${100 / BOARD_SIZE}%`,
                     opacity,
                     transform: `scale(${isSelected ? scale * 1.09 : scale}) translateY(${
                       isTransitionDefender && isTransitionAscend ? '-28%' : '0%'
                     })`,
-                    zIndex: isAnimating || isTransitionDefender ? 30 : isSelected ? 25 : 12,
+                    zIndex: isTransitionDefender ? 30 : isSelected ? 25 : 12,
                   }}
-                  className={`absolute flex flex-col items-center justify-center ${
-                    isAnimating ? '' : 'transition-[transform,opacity] duration-300'
-                  }`}
+                  className="absolute flex flex-col items-center justify-center transition-[transform,opacity] duration-300"
                 >
                   <img
                     src={tokenUrl}

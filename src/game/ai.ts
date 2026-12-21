@@ -87,8 +87,8 @@ function estimateCombatWinProb(
   const attDps = attEff.damage * attEff.fireRate * (attEff.attackType === 'melee' ? 0.72 : 1.0);
   const defDps = defEff.damage * defEff.fireRate * (defEff.attackType === 'melee' ? 0.72 : 1.0);
 
-  const attPower = attHp * (0.65 + attDps * 0.14) * (attDef.invulnerableWhileAttacking ? 1.18 : 1);
-  const defPower = defHp * (0.65 + defDps * 0.14) * (defDef.invulnerableWhileAttacking ? 1.18 : 1);
+  const attPower = attHp * (0.65 + attDps * 0.14) * (attEff.invulnerableWhileAttacking ? 1.18 : 1);
+  const defPower = defHp * (0.65 + defDps * 0.14) * (defEff.invulnerableWhileAttacking ? 1.18 : 1);
 
   return attPower / Math.max(1, attPower + defPower);
 }
@@ -147,11 +147,13 @@ export function chooseBoardAiAction(
   spellsUsed: Record<Faction, Record<SpellId, boolean>>,
   homePpDrain: Record<Faction, number>,
   difficulty: Difficulty,
-  recentMoves: readonly BoardMoveRecord[] = []
+  recentMoves: readonly BoardMoveRecord[] = [],
+  pendingPeakReverse = false
 ): BoardAiAction | null {
   const enemy = getOppositeFaction(faction);
   const ownPieces = getLivingPieces(pieces, faction);
   const enemyPieces = getLivingPieces(pieces, enemy);
+  const freeEnemyPieces = enemyPieces.filter((p) => !p.imprisoned);
   const ppCounts = getPowerPointCounts(pieces);
 
   const noiseScale = difficulty === 'easy' ? 24 : difficulty === 'medium' ? 10 : 3;
@@ -253,8 +255,9 @@ export function chooseBoardAiAction(
         );
         const enemyVal = getUnitValue(defender);
 
-        // Instant annihilation win
-        if (enemyPieces.length === 1 && winProb > 0.38) {
+        // Instant annihilation or last-imprisoned win
+        const isLastFreeEnemy = freeEnemyPieces.length === 1 && !defender.imprisoned;
+        if ((enemyPieces.length === 1 || isLastFreeEnemy) && winProb > 0.38) {
           score += 520 * winProb;
           if (winProb > 0.62) isInstantWin = true;
         }
@@ -374,16 +377,28 @@ export function chooseBoardAiAction(
   const checkSpell = (id: SpellId) =>
     isSpellCastable(id, faction, pieces, spellsUsed, luminancePhase).ok;
 
-  // Imprison: Instant win if enemy has 1 living piece; else freeze top enemy threat
+  // Imprison: Instant win if enemy has 1 free living piece; else freeze top enemy threat
+  // (scaled by how many cycles remain before the enemy's freeing luminance peak)
   if (checkSpell('imprison')) {
     const targets = getValidSpellTargets('imprison', 1, faction, pieces, luminancePhase);
+    const enemyPeak = enemy === 'light' ? 0 : LUMINANCE_MAX;
+    let cyclesToFree = 5;
+    if (enemyPeak === 0) {
+      cyclesToFree =
+        luminanceDirection === -1 ? luminancePhase : (LUMINANCE_MAX - luminancePhase) + LUMINANCE_MAX;
+    } else {
+      cyclesToFree =
+        luminanceDirection === 1 ? LUMINANCE_MAX - luminancePhase : luminancePhase + LUMINANCE_MAX;
+    }
+    const durationFactor = Math.max(0.35, Math.min(1.15, cyclesToFree / 6));
+
     for (const c of targets) {
       const target = getPieceAt(pieces, c.col, c.row);
       if (!target) continue;
-      const isWin = enemyPieces.length === 1;
-      let score = getUnitValue(target) * 0.92;
+      const isWin = freeEnemyPieces.length === 1 && !target.imprisoned;
+      let score = getUnitValue(target) * 0.92 * durationFactor;
       if (isWin) score = 1180;
-      if (getUnitDef(target.unitId).isCaster) score += 30;
+      if (getUnitDef(target.unitId).isCaster) score += 30 * durationFactor;
       candidates.push({
         action: { kind: 'spell', spellId: 'imprison', firstPieceId: target.id },
         score: isWin ? score : score * spellWeight + (Math.random() - 0.5) * noiseScale,
@@ -406,7 +421,7 @@ export function chooseBoardAiAction(
     }
   }
 
-  // Revive: bring back strongest fallen champion
+  // Revive: bring back strongest fallen champion on the safest / highest-bonus spawn tile
   if (checkSpell('revive')) {
     const fallen = getFallenPieces(pieces, faction).sort(
       (a, b) => getUnitValue(b) - getUnitValue(a)
@@ -415,13 +430,28 @@ export function chooseBoardAiAction(
     if (fallen.length > 0 && spawns.length > 0) {
       const bestFallen = fallen[0];
       if (getUnitValue(bestFallen) >= 52 || ownPieces.length <= 6) {
-        const spawn = spawns[0];
+        const bestSpawn = [...spawns].sort((a, b) => {
+          const scoreSpawn = (coord: { col: number; row: number }) => {
+            const tile = getTile(coord.col, coord.row);
+            const bonus = getColorBonus(faction, tile, luminancePhase, homePpDrain);
+            const threat = estimateCounterThreat(
+              bestFallen,
+              coord.col,
+              coord.row,
+              enemyThreatMap,
+              luminancePhase,
+              homePpDrain
+            );
+            return bonus * 2.5 - threat * 40;
+          };
+          return scoreSpawn(b) - scoreSpawn(a);
+        })[0];
         candidates.push({
           action: {
             kind: 'spell',
             spellId: 'revive',
             revivePieceId: bestFallen.id,
-            targetCoord: spawn,
+            targetCoord: bestSpawn,
           },
           score: (getUnitValue(bestFallen) * 1.05 + 18) * spellWeight,
         });
@@ -443,74 +473,121 @@ export function chooseBoardAiAction(
     }
   }
 
-  // Teleport: seize an open 5th Power Point with a NON-PP ally (instant win!) or storm enemy-held 5th PP
+  // Teleport: seize an open Power Point with a NON-PP ally (instant 5-PP win!)
+  // or strike an exposed high-value enemy NOT protected by a Power Point (strictly legal per Archon rules!)
   if (checkSpell('teleport')) {
     const nonPpAllies = ownPieces
       .filter((p) => !p.imprisoned && !isPowerPoint(p.col, p.row))
       .sort((a, b) => getUnitValue(b) - getUnitValue(a));
 
     if (nonPpAllies.length > 0) {
-      const emptyPps = POWER_POINTS.filter((pp) => !getPieceAt(pieces, pp.col, pp.row));
+      const mover =
+        nonPpAllies.find((p) => !getUnitDef(p.unitId).isCaster) ?? nonPpAllies[0];
+      const validTeleportDests = getValidSpellTargets(
+        'teleport',
+        2,
+        faction,
+        pieces,
+        luminancePhase,
+        mover.id
+      );
+
+      const emptyPps = validTeleportDests.filter(
+        (c) => isPowerPoint(c.col, c.row) && !getPieceAt(pieces, c.col, c.row)
+      );
       if (emptyPps.length > 0) {
-        // For capturing an empty PP, pick a sturdy non-caster if available
-        const mover =
-          nonPpAllies.find((p) => !getUnitDef(p.unitId).isCaster) ?? nonPpAllies[0];
+        const bestPp = [...emptyPps].sort((a, b) => {
+          const scorePp = (coord: { col: number; row: number }) => {
+            const bonus = getColorBonus(
+              faction,
+              getTile(coord.col, coord.row),
+              luminancePhase,
+              homePpDrain
+            );
+            const threat = estimateCounterThreat(
+              mover,
+              coord.col,
+              coord.row,
+              enemyThreatMap,
+              luminancePhase,
+              homePpDrain
+            );
+            return bonus * 2 - threat * 28;
+          };
+          return scorePp(b) - scorePp(a);
+        })[0];
         const isWin = ppCounts[faction] === 4;
         candidates.push({
           action: {
             kind: 'spell',
             spellId: 'teleport',
             firstPieceId: mover.id,
-            targetCoord: emptyPps[0],
+            targetCoord: bestPp,
           },
           score: isWin ? 1150 : 64 * spellWeight,
           isInstantWin: isWin,
         });
       }
 
-      // Offensive Teleport onto enemy holding a critical Power Point
-      if (ppCounts[faction] === 4 || ppCounts[enemy] >= 4) {
-        const enemyPps = POWER_POINTS.filter((pp) => {
-          const occ = getPieceAt(pieces, pp.col, pp.row);
-          return occ && occ.faction === enemy;
-        });
-        const attacker = nonPpAllies[0];
-        for (const pp of enemyPps) {
-          const defPiece = getPieceAt(pieces, pp.col, pp.row)!;
-          const wp = estimateCombatWinProb(
-            attacker,
-            defPiece,
-            pp.col,
-            pp.row,
-            luminancePhase,
-            homePpDrain
-          );
-          if (wp > 0.52) {
-            candidates.push({
-              action: {
-                kind: 'spell',
-                spellId: 'teleport',
-                firstPieceId: attacker.id,
-                targetCoord: pp,
-              },
-              score: (ppCounts[faction] === 4 ? 360 : 210) * wp * spellWeight,
-            });
-          }
+      // Legal offensive Teleport against high-value enemies OFF Power Points (e.g. exposed caster/champion)
+      const attacker = nonPpAllies[0];
+      const legalAttackerDests =
+        attacker.id === mover.id
+          ? validTeleportDests
+          : getValidSpellTargets('teleport', 2, faction, pieces, luminancePhase, attacker.id);
+
+      for (const dest of legalAttackerDests) {
+        const defPiece = getPieceAt(pieces, dest.col, dest.row);
+        if (!defPiece || defPiece.faction !== enemy || isPowerPoint(dest.col, dest.row)) continue;
+        const enemyVal = getUnitValue(defPiece);
+        if (enemyVal < 62 && enemyPieces.length > 2) continue;
+        const wp = estimateCombatWinProb(
+          attacker,
+          defPiece,
+          dest.col,
+          dest.row,
+          luminancePhase,
+          homePpDrain
+        );
+        if (wp > 0.6) {
+          const isWin = freeEnemyPieces.length === 1 && !defPiece.imprisoned;
+          candidates.push({
+            action: {
+              kind: 'spell',
+              spellId: 'teleport',
+              firstPieceId: attacker.id,
+              targetCoord: dest,
+            },
+            score: isWin ? 540 * wp : (enemyVal * 1.15 * wp - getUnitValue(attacker) * (1 - wp)) * spellWeight,
+            isInstantWin: isWin && wp > 0.65,
+          });
         }
       }
     }
   }
 
   // Shift Time: valuable if sitting at enemy peak (Peak Reverse!) or heading toward enemy peak
+  // Never cast at a peak if a Peak Reverse that already favors us is pending!
   if (checkSpell('shift_time')) {
     const atEnemyPeak =
       (faction === 'light' && luminancePhase === LUMINANCE_MAX) ||
       (faction === 'dark' && luminancePhase === 0);
+    const atOwnPeak =
+      (faction === 'light' && luminancePhase === 0) ||
+      (faction === 'dark' && luminancePhase === LUMINANCE_MAX);
     const movingToEnemy =
-      (faction === 'light' && luminanceDirection === 1 && luminancePhase >= 3) ||
-      (faction === 'dark' && luminanceDirection === -1 && luminancePhase <= 2);
-    if (atEnemyPeak || movingToEnemy) {
-      const score = atEnemyPeak ? 98 : 54;
+      !atEnemyPeak &&
+      !atOwnPeak &&
+      ((faction === 'light' && luminanceDirection === 1 && luminancePhase >= 3) ||
+        (faction === 'dark' && luminanceDirection === -1 && luminancePhase <= 2));
+
+    // If opponent queued Peak Reverse on our own peak (to jump to their peak), cancelling it is strong!
+    const shouldCancelEnemyReverse = atOwnPeak && pendingPeakReverse;
+    // If Peak Reverse is already queued at enemy peak, it will ALREADY jump to our peak -> don't cancel it!
+    const shouldTriggerPeakReverse = atEnemyPeak && !pendingPeakReverse;
+
+    if (shouldTriggerPeakReverse || shouldCancelEnemyReverse || movingToEnemy) {
+      const score = shouldTriggerPeakReverse || shouldCancelEnemyReverse ? 98 : 54;
       candidates.push({
         action: { kind: 'spell', spellId: 'shift_time' },
         score: score * spellWeight,
@@ -518,24 +595,53 @@ export function chooseBoardAiAction(
     }
   }
 
-  // Exchange: swap a low-value unit onto a distant front or disrupt a high-value enemy
+  // Exchange (Hard): evaluate real tactical/positional delta instead of blindly warping enemy champions into own backline
   if (checkSpell('exchange') && difficulty === 'hard') {
     const eligible = pieces.filter((p) => p.alive && !p.imprisoned && !isPowerPoint(p.col, p.row));
-    const weakOwn = eligible
-      .filter((p) => p.faction === faction)
-      .sort((a, b) => getUnitValue(a) - getUnitValue(b))[0];
-    const strongEnemy = eligible
-      .filter((p) => p.faction === enemy)
-      .sort((a, b) => getUnitValue(b) - getUnitValue(a))[0];
-    if (weakOwn && strongEnemy && getUnitValue(strongEnemy) >= 75) {
+    const ownEligible = eligible.filter((p) => p.faction === faction && !getUnitDef(p.unitId).isCaster);
+    const enemyEligible = eligible.filter((p) => p.faction === enemy);
+    const enemyHomeCol = enemy === 'light' ? 0 : 8;
+    const ownHomeCol = faction === 'light' ? 0 : 8;
+
+    let bestExchange: { first: BoardPiece; second: BoardPiece; delta: number } | null = null;
+    for (const ally of ownEligible) {
+      const allyVal = getUnitValue(ally);
+      const allyCurBonus = getColorBonus(faction, getTile(ally.col, ally.row), luminancePhase, homePpDrain);
+      for (const foe of enemyEligible) {
+        const foeVal = getUnitValue(foe);
+        const foeCurBonus = getColorBonus(enemy, getTile(foe.col, foe.row), luminancePhase, homePpDrain);
+
+        const allyNewBonus = getColorBonus(faction, getTile(foe.col, foe.row), luminancePhase, homePpDrain);
+        const foeNewBonus = getColorBonus(enemy, getTile(ally.col, ally.row), luminancePhase, homePpDrain);
+
+        // Penalize pulling a strong enemy closer to our home / center power points!
+        const foeDistOwnBefore = Math.abs(foe.col - ownHomeCol) + Math.abs(foe.row - 4);
+        const foeDistOwnAfter = Math.abs(ally.col - ownHomeCol) + Math.abs(ally.row - 4);
+        const enemyDangerSwing = (foeDistOwnAfter - foeDistOwnBefore) * (foeVal * 0.14);
+
+        // Reward sending a strong ally closer to enemy backline / away from bad color
+        const allyDistEnemyBefore = Math.abs(ally.col - enemyHomeCol) + Math.abs(ally.row - 4);
+        const allyDistEnemyAfter = Math.abs(foe.col - enemyHomeCol) + Math.abs(foe.row - 4);
+        const allyProgressSwing = (allyDistEnemyBefore - allyDistEnemyAfter) * (allyVal * 0.12);
+
+        const bonusSwing = (allyNewBonus - allyCurBonus) * 3.5 + (foeCurBonus - foeNewBonus) * 3.5;
+        const delta = bonusSwing + enemyDangerSwing + allyProgressSwing;
+
+        if (delta > 34 && (!bestExchange || delta > bestExchange.delta)) {
+          bestExchange = { first: ally, second: foe, delta };
+        }
+      }
+    }
+
+    if (bestExchange) {
       candidates.push({
         action: {
           kind: 'spell',
           spellId: 'exchange',
-          firstPieceId: weakOwn.id,
-          secondPieceId: strongEnemy.id,
+          firstPieceId: bestExchange.first.id,
+          secondPieceId: bestExchange.second.id,
         },
-        score: 48 * spellWeight,
+        score: Math.min(78, bestExchange.delta) * spellWeight,
       });
     }
   }
@@ -565,34 +671,52 @@ export function chooseBoardAiAction(
 }
 
 /**
- * Checks if a straight line between two arena points is blocked by a solid barrier or crystal.
+ * Checks whether a shot segment is blocked by an indestructible solid barrier or a destructible crystal,
+ * using the actual projectile radius so ranged AI never fires pointlessly into solid monoliths.
  */
-function hasLineOfSight(
+function inspectLineOfSight(
   state: CombatState,
   x1: number,
   z1: number,
   x2: number,
-  z2: number
-): boolean {
+  z2: number,
+  projRadius: number
+): { clear: boolean; blockedByBarrier: boolean; blockedByCrystal: boolean } {
   const dx = x2 - x1;
   const dz = z2 - z1;
   const lenSq = dx * dx + dz * dz;
-  if (lenSq < 0.01) return true;
+  if (lenSq < 0.01) {
+    return { clear: true, blockedByBarrier: false, blockedByCrystal: false };
+  }
 
   const checkCircle = (cx: number, cz: number, r: number) => {
     const t = Math.max(0, Math.min(1, ((cx - x1) * dx + (cz - z1) * dz) / lenSq));
     const px = x1 + dx * t;
     const pz = z1 + dz * t;
-    return Math.hypot(cx - px, cz - pz) < r + 0.15;
+    return Math.hypot(cx - px, cz - pz) < r + projRadius;
   };
 
+  let blockedByBarrier = false;
   for (const b of state.barriers) {
-    if (b.state === 'solid' && checkCircle(b.x, b.z, b.radius)) return false;
+    if (b.state === 'solid' && checkCircle(b.x, b.z, b.radius)) {
+      blockedByBarrier = true;
+      break;
+    }
   }
+
+  let blockedByCrystal = false;
   for (const c of state.crystals) {
-    if (!c.destroyed && checkCircle(c.x, c.z, c.radius)) return false;
+    if (!c.destroyed && checkCircle(c.x, c.z, c.radius)) {
+      blockedByCrystal = true;
+      break;
+    }
   }
-  return true;
+
+  return {
+    clear: !blockedByBarrier && !blockedByCrystal,
+    blockedByBarrier,
+    blockedByCrystal,
+  };
 }
 
 function hashSeed(str: string): number {
@@ -621,7 +745,13 @@ export function computeCombatAiInput(
 
   const dodgeSkill = difficulty === 'easy' ? 0.35 : difficulty === 'medium' ? 0.78 : 1.0;
   const leadSkill = difficulty === 'easy' ? 0.15 : difficulty === 'medium' ? 0.6 : 0.94;
-  const fireAggression = difficulty === 'easy' ? 0.68 : difficulty === 'medium' ? 0.9 : 1.0;
+  const selfDef = getUnitDef(self.effectiveUnitId);
+  const selfProjRadius =
+    selfDef.weaponName === 'Boulder' ||
+    selfDef.weaponName === 'Fiery Breath' ||
+    selfDef.weaponName === 'Quake Stone'
+      ? 0.36
+      : 0.25;
 
   // Per-fighter asymmetric phase seed derived from role, unit & arena layout so mirrors NEVER synchronize
   const layoutEntropy = state.barriers[0] ? state.barriers[0].x * 1.37 + state.barriers[0].z : 0.5;
@@ -655,10 +785,15 @@ export function computeCombatAiInput(
   const isPhoenixMirror =
     self.attackType === 'aoe_phoenix' && opp.attackType === 'aoe_phoenix';
 
-  // Detect active enemy AoE threat (Phoenix eruption or Banshee scream)
-  const oppErupting =
-    opp.invulnerableTimer > 0 ||
-    state.aoeRings.some((ring) => ring.ownerRole === opp.role && ring.elapsed < ring.duration);
+  // Detect active enemy AoE threat (Phoenix eruption OR Banshee scream)
+  const enemyActiveRing = state.aoeRings.find(
+    (ring) => ring.ownerRole === opp.role && ring.elapsed < ring.duration
+  );
+  const enemyRingRemaining = enemyActiveRing
+    ? enemyActiveRing.duration - enemyActiveRing.elapsed
+    : 0;
+  const oppErupting = opp.invulnerableTimer > 0 || enemyRingRemaining > 0;
+  const selfBansheeScreaming = self.attackType === 'aoe_banshee' && self.attackAnimTimer > 0;
 
   // Asymmetric Phoenix-mirror tactical phase: alternates who plays Aggressor vs Baiter
   const phoenixTurnParity = Math.floor((t + (layoutEntropy > 0 ? 0.7 : 0)) / 2.35) % 2;
@@ -673,14 +808,16 @@ export function computeCombatAiInput(
   let desiredDist =
     self.attackType === 'melee'
       ? 1.35
+      : selfBansheeScreaming
+      ? 1.15
       : self.attackType === 'aoe_phoenix' || self.attackType === 'aoe_banshee'
       ? 1.85 + rhythmWave * 0.45 - stalemateBoost * 0.4
       : opp.attackType === 'melee'
       ? 6.7 + rhythmWave * 0.7
       : 5.3 + rhythmWave * 0.85;
 
-  // Kiting while reloading (ranged units pull back; melee/phoenix strafe close so mirror fights stay decisive!)
-  if (self.cooldown > 0.35 && !oppErupting && difficulty !== 'easy') {
+  // Kiting while reloading (never kite away during Banshee's own active moving scream!)
+  if (self.cooldown > 0.35 && !oppErupting && !selfBansheeScreaming && difficulty !== 'easy') {
     desiredDist += !isCloseRange ? 1.2 : isPhoenixMirror ? 0.35 : 0.95;
   }
 
@@ -689,11 +826,20 @@ export function computeCombatAiInput(
     desiredDist = 2.75 + Math.sin(t * 4.2 + roleSeed) * 0.35;
   }
 
-  // Active AoE evasion vs. Timed Dive-Punish!
-  if (oppErupting && opp.invulnerableTimer > 0.24 && dist < 3.55) {
+  // Active AoE evasion (both Phoenix & Banshee!) vs. Timed Dive-Punish!
+  const shouldEvadeOppAoe =
+    oppErupting &&
+    ((opp.invulnerableTimer > 0.24 && dist < 3.55) ||
+      (opp.invulnerableTimer <= 0 && enemyRingRemaining > 0.12 && dist < 3.45));
+
+  if (shouldEvadeOppAoe) {
     // Step cleanly to the outer edge of the active blast (hover at ~3.55 so we can dive back in!)
     steerX -= toOppX * 2.1 * Math.max(0.55, dodgeSkill);
     steerZ -= toOppZ * 2.1 * Math.max(0.55, dodgeSkill);
+  } else if (selfBansheeScreaming && dist > 1.2) {
+    // Actively chase target while Banshee's moving sonic scream is active!
+    steerX += toOppX * 2.15;
+    steerZ += toOppZ * 2.15;
   } else if (
     isCloseRange &&
     self.cooldown <= 0.2 &&
@@ -706,18 +852,22 @@ export function computeCombatAiInput(
   } else if (dist > desiredDist + 0.65) {
     steerX += toOppX * (1.2 + stalemateBoost * 0.5);
     steerZ += toOppZ * (1.2 + stalemateBoost * 0.5);
-  } else if (dist < desiredDist - 0.65 && (!isCloseRange || (self.cooldown > 0.35 && !isPhoenixMirror))) {
+  } else if (
+    dist < desiredDist - 0.65 &&
+    !selfBansheeScreaming &&
+    (!isCloseRange || (self.cooldown > 0.35 && !isPhoenixMirror))
+  ) {
     steerX -= toOppX * 1.05;
     steerZ -= toOppZ * 1.05;
   }
 
   // Irregular orbital strafing + active LOS peeking around blocking pillars
-  const los =
+  const directLos =
     self.attackType === 'projectile'
-      ? hasLineOfSight(state, self.x, self.z, opp.x, opp.z)
-      : true;
+      ? inspectLineOfSight(state, self.x, self.z, opp.x, opp.z, selfProjRadius)
+      : { clear: true, blockedByBarrier: false, blockedByCrystal: false };
   const strafeSign = rhythmWave >= 0 ? 1 : -1;
-  const strafeWeight = !los && self.attackType === 'projectile' ? 1.45 : 0.72;
+  const strafeWeight = !directLos.clear && self.attackType === 'projectile' ? 1.55 : 0.72;
   steerX += -toOppZ * strafeWeight * strafeSign;
   steerZ += toOppX * strafeWeight * strafeSign;
 
@@ -899,11 +1049,27 @@ export function computeCombatAiInput(
       const triggerDist = 3.2 + rhythmWave * 0.28 + stalemateBoost * 0.3;
       fire = dist <= triggerDist;
     } else {
-      // Fire if clear line of sight OR shoot through destructible crystal blocking us
-      fire =
-        eightWayAligned &&
-        (los || dist < 6.5) &&
-        Math.random() <= Math.min(1, fireAggression + stalemateBoost * 0.25);
+      // Check aimed ray for solid barrier vs destructible crystal (never shoot pointlessly into solid monoliths!)
+      const aimedLos = inspectLineOfSight(
+        state,
+        self.x,
+        self.z,
+        self.x + aimX * dist,
+        self.z + aimZ * dist,
+        selfProjRadius
+      );
+      const canShootThrough =
+        !aimedLos.blockedByBarrier && (!aimedLos.blockedByCrystal || dist < 7.0);
+
+      // Deterministic difficulty hesitation cadence (unlike a 60Hz coin flip, Easy/Medium genuinely hesitate!)
+      const cadenceReady =
+        difficulty === 'hard' ||
+        stalemateBoost > 0.6 ||
+        (difficulty === 'medium'
+          ? Math.sin(t * 4.2 + roleSeed) > -0.58
+          : Math.sin(t * 2.7 + roleSeed) > 0.05);
+
+      fire = eightWayAligned && canShootThrough && cadenceReady;
     }
   }
 

@@ -156,8 +156,24 @@ function bakeAndNormalizePart(part: PartSpec): THREE.BufferGeometry {
     cloned.dispose();
   }
 
-  // Ensure normal attribute exists
-  if (!geo.getAttribute('normal')) {
+  // Negative determinant scale (e.g. mirrored scale: [-1, 1, 1]) inverts triangle winding; flip back!
+  if (sc[0] * sc[1] * sc[2] < 0) {
+    const posA = geo.getAttribute('position');
+    const uvA = geo.getAttribute('uv');
+    for (let i = 0; i + 2 < posA.count; i += 3) {
+      const x1 = posA.getX(i + 1), y1 = posA.getY(i + 1), z1 = posA.getZ(i + 1);
+      posA.setXYZ(i + 1, posA.getX(i + 2), posA.getY(i + 2), posA.getZ(i + 2));
+      posA.setXYZ(i + 2, x1, y1, z1);
+      if (uvA) {
+        const u1 = uvA.getX(i + 1), v1 = uvA.getY(i + 1);
+        uvA.setXY(i + 1, uvA.getX(i + 2), uvA.getY(i + 2));
+        uvA.setXY(i + 2, u1, v1);
+      }
+    }
+    posA.needsUpdate = true;
+    if (uvA) uvA.needsUpdate = true;
+    geo.computeVertexNormals();
+  } else if (!geo.getAttribute('normal')) {
     geo.computeVertexNormals();
   }
 
@@ -227,6 +243,7 @@ function getBucketMaterial(part: PartSpec): THREE.MeshStandardMaterial {
     emissiveIntensity,
     transparent,
     opacity,
+    depthWrite: !transparent,
     side,
     toneMapped,
   };

@@ -49,10 +49,60 @@ export class MusicController {
   private volume = DEFAULT_MUSIC_VOLUME;
   private muted = false;
   private preloadTimers: number[] = [];
+  private fadeRafId: number | null = null;
+  private pausedByVisibility = false;
+  private pendingRetryTrack: MusicTrackId | null = null;
+  private retryAttached = false;
   private factory: (id: MusicTrackId, url: string) => AudioTrackLike | null;
 
   constructor(factory?: (id: MusicTrackId, url: string) => AudioTrackLike | null) {
     this.factory = factory ?? ((_, url) => createBrowserAudio(url));
+    if (!factory && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+  }
+
+  private handleVisibilityChange = (): void => {
+    if (!this.currentTrack) return;
+    const track = this.tracks[this.currentTrack];
+    if (!track) return;
+    if (document.hidden) {
+      if (!track.paused) {
+        this.pausedByVisibility = true;
+        this.cancelFade();
+        track.pause();
+      }
+    } else if (this.pausedByVisibility) {
+      this.pausedByVisibility = false;
+      this.safePlay(track, this.currentTrack);
+    }
+  };
+
+  private cancelFade(): void {
+    if (this.fadeRafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this.fadeRafId);
+      this.fadeRafId = null;
+    }
+  }
+
+  private attachGestureRetry(): void {
+    if (this.retryAttached || typeof window === 'undefined') return;
+    this.retryAttached = true;
+    const retry = () => {
+      this.retryAttached = false;
+      window.removeEventListener('pointerdown', retry);
+      window.removeEventListener('keydown', retry);
+      const id = this.pendingRetryTrack;
+      this.pendingRetryTrack = null;
+      if (id && this.currentTrack === id) {
+        const track = this.tracks[id];
+        if (track && track.paused) {
+          this.safePlay(track, id);
+        }
+      }
+    };
+    window.addEventListener('pointerdown', retry, { passive: true });
+    window.addEventListener('keydown', retry, { passive: true });
   }
 
   private getOrCreateTrack(id: MusicTrackId): AudioTrackLike | null {
@@ -67,6 +117,7 @@ export class MusicController {
   }
 
   private applyEffectiveVolume(): void {
+    this.cancelFade();
     const effective = this.muted ? 0 : this.volume;
     (Object.keys(this.tracks) as MusicTrackId[]).forEach((id) => {
       const t = this.tracks[id];
@@ -77,6 +128,9 @@ export class MusicController {
   private stopAndReset(id: MusicTrackId): void {
     const track = this.tracks[id];
     if (!track) return;
+    if (this.currentTrack === id) {
+      this.cancelFade();
+    }
     track.pause();
     try {
       track.currentTime = 0;
@@ -85,15 +139,47 @@ export class MusicController {
     }
   }
 
-  private safePlay(track: AudioTrackLike): void {
-    track.volume = this.muted ? 0 : this.volume;
+  private safePlay(track: AudioTrackLike, id?: MusicTrackId): void {
+    this.cancelFade();
+    const targetVol = this.muted ? 0 : this.volume;
+    const canFade =
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function' &&
+      targetVol > 0.01;
+
+    track.volume = canFade ? 0.01 : targetVol;
     try {
       const result = track.play();
       if (result && typeof (result as Promise<void>).catch === 'function') {
-        (result as Promise<void>).catch(() => {});
+        (result as Promise<void>).catch(() => {
+          if (id) {
+            this.pendingRetryTrack = id;
+            this.attachGestureRetry();
+          }
+        });
       }
     } catch {
       // ignore autoplay rejections in headless/test environments
+    }
+
+    if (canFade) {
+      const fadeStart = performance.now();
+      const fadeDurationMs = 190;
+      const stepFade = (now: number) => {
+        if (track.paused || this.muted) {
+          track.volume = this.muted ? 0 : this.volume;
+          this.fadeRafId = null;
+          return;
+        }
+        const p = Math.min(1, (now - fadeStart) / fadeDurationMs);
+        track.volume = Math.max(0, Math.min(1, this.volume * p));
+        if (p < 1) {
+          this.fadeRafId = window.requestAnimationFrame(stepFade);
+        } else {
+          this.fadeRafId = null;
+        }
+      };
+      this.fadeRafId = window.requestAnimationFrame(stepFade);
     }
   }
 
@@ -114,6 +200,9 @@ export class MusicController {
    */
   preloadRemainingTracks(): void {
     if (typeof window === 'undefined') return;
+    // Respect mute, zero volume, and browser Data-Saver mode (avoids eagerly pulling 11.9 MB of MP3s)
+    const conn = (navigator as unknown as { connection?: { saveData?: boolean } }).connection;
+    if (this.muted || this.volume <= 0.001 || conn?.saveData) return;
     this.clearPreloadTimers();
     const queue: Array<{ id: MusicTrackId; delayMs: number }> = [
       { id: 'spiel', delayMs: 600 },
@@ -191,7 +280,7 @@ export class MusicController {
           }
         }
         if (this.currentTrack !== 'haupt' || haupt.paused) {
-          this.safePlay(haupt);
+          this.safePlay(haupt, 'haupt');
         }
       }
       this.currentTrack = 'haupt';
@@ -217,7 +306,7 @@ export class MusicController {
           }
         }
         if (this.currentTrack !== 'spiel' || spiel.paused || isFreshGame) {
-          this.safePlay(spiel);
+          this.safePlay(spiel, 'spiel');
         }
       }
       this.currentTrack = 'spiel';
@@ -227,6 +316,7 @@ export class MusicController {
     if (phase === 'transition') {
       this.stopAndReset('haupt');
       this.stopAndReset('sieg');
+      this.cancelFade();
       // Pause spiel.mp3 WITHOUT resetting currentTime so it resumes cleanly after the arena fight
       const spiel = this.tracks.spiel;
       if (spiel && !spiel.paused) {
@@ -267,7 +357,7 @@ export class MusicController {
           }
         }
         if (this.currentTrack !== 'arena' || arena.paused) {
-          this.safePlay(arena);
+          this.safePlay(arena, 'arena');
         }
       }
       this.currentTrack = 'arena';
@@ -288,7 +378,7 @@ export class MusicController {
         } catch {
           // ignore
         }
-        this.safePlay(sieg);
+        this.safePlay(sieg, 'sieg');
       }
       this.currentTrack = 'sieg';
     }

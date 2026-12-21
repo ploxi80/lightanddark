@@ -42,6 +42,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
         color: runeGlowColor,
         transparent: true,
         opacity: 0.55,
+        depthWrite: false,
       });
       const crownMat = new THREE.MeshStandardMaterial({
         color: runeGlowColor,
@@ -66,30 +67,47 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
       };
     }, [biomeSharedMats]);
 
-    useFrame((state) => {
+    useFrame((state, delta) => {
       const sim = combatRef.current;
       const t = state.clock.elapsedTime;
+      const dt = Math.min(delta, 0.05);
+      const barrierLerp = 1 - Math.exp(-10 * dt);
+      const spikeLerp = 1 - Math.exp(-22 * dt);
 
-      // 1. Update Phasing Monoliths
+      // 1. Update Phasing Monoliths (framerate-independent + smooth transparency handoff)
       sim.barriers.forEach((b, idx) => {
         const grp = barrierRefs.current[idx];
         const mat = barrierMatRefs.current[idx];
         if (!grp || !mat) return;
 
         if (b.state === 'solid') {
-          grp.position.y = THREE.MathUtils.lerp(grp.position.y, 0, 0.16);
-          mat.opacity = THREE.MathUtils.lerp(mat.opacity, 1.0, 0.16);
-          mat.transparent = false;
+          grp.position.y = THREE.MathUtils.lerp(grp.position.y, 0, barrierLerp);
+          mat.opacity = THREE.MathUtils.lerp(mat.opacity, 1.0, barrierLerp);
+          const shouldBeOpaque = mat.opacity >= 0.98;
+          if (shouldBeOpaque && mat.transparent) {
+            mat.transparent = false;
+            mat.depthWrite = true;
+            mat.opacity = 1;
+            mat.needsUpdate = true;
+          }
           mat.emissiveIntensity = 0.65;
         } else if (b.state === 'phasing') {
-          grp.position.y = THREE.MathUtils.lerp(grp.position.y, -0.75, 0.14);
-          mat.transparent = true;
+          grp.position.y = THREE.MathUtils.lerp(grp.position.y, -0.75, barrierLerp);
+          if (!mat.transparent) {
+            mat.transparent = true;
+            mat.depthWrite = false;
+            mat.needsUpdate = true;
+          }
           mat.opacity = 0.42 + Math.sin(t * 10 + idx) * 0.16;
           mat.emissiveIntensity = 1.45;
         } else {
-          grp.position.y = THREE.MathUtils.lerp(grp.position.y, -2.25, 0.16);
-          mat.transparent = true;
-          mat.opacity = THREE.MathUtils.lerp(mat.opacity, 0.08, 0.16);
+          grp.position.y = THREE.MathUtils.lerp(grp.position.y, -2.25, barrierLerp);
+          if (!mat.transparent) {
+            mat.transparent = true;
+            mat.depthWrite = false;
+            mat.needsUpdate = true;
+          }
+          mat.opacity = THREE.MathUtils.lerp(mat.opacity, 0.08, barrierLerp);
           mat.emissiveIntensity = 0.1;
         }
       });
@@ -126,7 +144,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
           if (spikes) {
             const targetY =
               trap.state === 'active' ? 0.52 : trap.state === 'telegraph' ? 0.1 : -0.45;
-            spikes.position.y = THREE.MathUtils.lerp(spikes.position.y, targetY, 0.34);
+            spikes.position.y = THREE.MathUtils.lerp(spikes.position.y, targetY, spikeLerp);
           }
           if (plateMat) {
             plateMat.emissiveIntensity =
@@ -184,7 +202,6 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 scale={[b.radius / 0.85, 1, b.radius / 0.85]}
                 castShadow
                 receiveShadow
-                dispose={null}
               >
                 <meshStandardMaterial
                   ref={(el) => {
@@ -222,7 +239,6 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   geometry={shared.lavaCore}
                   rotation={[-Math.PI / 2, 0, 0]}
                   position={[0, 0.006, 0]}
-                  dispose={null}
                 >
                   <meshStandardMaterial
                     ref={(el) => {
@@ -254,7 +270,6 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 <mesh
                   geometry={shared.spikeGrate}
                   rotation={[-Math.PI / 2, 0, 0]}
-                  dispose={null}
                 >
                   <meshStandardMaterial
                     ref={(el) => {
@@ -309,7 +324,6 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
             rotation={[0, (c.x * 1.3 + c.z * 0.9) % (Math.PI * 2), 0]}
             castShadow
             receiveShadow
-            dispose={null}
           >
             <meshStandardMaterial
               ref={(el) => {

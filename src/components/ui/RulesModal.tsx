@@ -13,8 +13,17 @@ export const RulesModal: React.FC = () => {
   if (!rulesOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="panel-glass w-full max-w-3xl max-h-[86vh] rounded-3xl p-6 flex flex-col border-amber-400/40">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Regeln und Steuerung"
+      onClick={() => setRulesOpen(false)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="panel-glass w-full max-w-3xl max-h-[86vh] rounded-3xl p-6 flex flex-col border-amber-400/40"
+      >
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-display text-2xl font-bold text-amber-200">
             📜 Archon — Regeln & Steuerung

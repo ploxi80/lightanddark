@@ -31,9 +31,14 @@ export const VictoryOverlay: React.FC = () => {
       : 'Patt (12 Zyklen ohne Kampf)';
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    >
       <div
-        className={`w-full max-w-lg rounded-3xl p-7 text-center shadow-2xl ${
+        className={`w-full max-w-lg max-h-[90vh] overflow-y-auto custom-scroll rounded-3xl p-6 sm:p-7 text-center shadow-2xl ${
           isLight ? 'panel-light' : isDark ? 'panel-dark' : 'panel-glass'
         }`}
       >

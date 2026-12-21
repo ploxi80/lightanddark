@@ -98,24 +98,24 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
         {/* Top Dual Combat Health Bars */}
         <div className="combat-hud-enter-top relative flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
           {/* LEFT (Light / Light-controlled Elemental) */}
-          <div className="pointer-events-auto flex-1 max-w-md panel-light rounded-2xl p-3">
-            <div className="flex items-center justify-between text-xs">
-              <div className="font-display font-bold text-base text-amber-200 flex items-center gap-1.5">
-                {leftData.def.name}
+          <div className="pointer-events-auto flex-1 min-w-0 max-w-md panel-light rounded-2xl p-2.5 sm:p-3">
+            <div className="flex items-center justify-between gap-1.5 text-xs">
+              <div className="font-display font-bold text-sm sm:text-base text-amber-200 flex items-center gap-1.5 min-w-0 truncate">
+                <span className="truncate">{leftData.def.name}</span>
                 {leftData.part.copiedUnitId && (
-                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200">
+                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 shrink-0">
                     → {leftData.eff.name}
                   </span>
                 )}
                 {leftData.invuln && (
-                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-100 animate-pulse">
+                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-100 animate-pulse shrink-0">
                     Unverwundbar!
                   </span>
                 )}
               </div>
-              <div className="font-bold text-amber-100">
+              <div className="font-bold text-amber-100 whitespace-nowrap shrink-0">
                 {leftData.hp.toFixed(1)} / {leftData.part.maxHp} HP
               </div>
             </div>
@@ -182,23 +182,23 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
           </div>
 
           {/* RIGHT (Dark / Dark-controlled Elemental) */}
-          <div className="pointer-events-auto flex-1 max-w-md panel-dark rounded-2xl p-3">
-            <div className="flex items-center justify-between text-xs">
-              <div className="font-bold text-rose-100">
+          <div className="pointer-events-auto flex-1 min-w-0 max-w-md panel-dark rounded-2xl p-2.5 sm:p-3">
+            <div className="flex items-center justify-between gap-1.5 text-xs">
+              <div className="font-bold text-rose-100 whitespace-nowrap shrink-0">
                 {rightData.hp.toFixed(1)} / {rightData.part.maxHp} HP
               </div>
-              <div className="font-display font-bold text-base text-rose-300 flex items-center gap-1.5">
+              <div className="font-display font-bold text-sm sm:text-base text-rose-300 flex items-center gap-1.5 min-w-0 truncate">
                 {rightData.invuln && (
-                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-100 animate-pulse">
+                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-400/30 text-amber-100 animate-pulse shrink-0">
                     Unverwundbar!
                   </span>
                 )}
                 {rightData.part.copiedUnitId && (
-                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200">
+                  <span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-fuchsia-500/30 text-fuchsia-200 shrink-0">
                     → {rightData.eff.name}
                   </span>
                 )}
-                {rightData.def.name}
+                <span className="truncate">{rightData.def.name}</span>
               </div>
             </div>
             <div className="w-full h-3 bg-black/60 rounded-full overflow-hidden mt-1.5 border border-rose-500/35">
@@ -224,6 +224,17 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Mobile Compact Combat Controls Bar (always accessible on < 768px!) */}
+        <div className="pointer-events-auto flex md:hidden flex-wrap items-center justify-center gap-1.5">
+          <button
+            onClick={onTogglePause}
+            className="panel-glass px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-200 hover:bg-white/10 transition"
+          >
+            {paused ? '▶ Weiter' : '⏸ Pause'}
+          </button>
+          <SettingsBar />
         </div>
 
         {/* Non-blocking Top-Anchored "KAMPF!" Callout (never obscures arena center!) */}

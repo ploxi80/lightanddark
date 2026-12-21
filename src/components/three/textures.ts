@@ -3,6 +3,7 @@ import * as THREE from 'three';
 interface TextureCache {
   marble?: THREE.CanvasTexture;
   marbleBump?: THREE.CanvasTexture;
+  arenaStoneBump?: THREE.CanvasTexture;
   obsidian?: THREE.CanvasTexture;
   obsidianBump?: THREE.CanvasTexture;
   shifting?: THREE.CanvasTexture;
@@ -210,6 +211,24 @@ export function getStoneBumpTexture(): THREE.CanvasTexture {
   ctx.putImageData(img, 0, 0);
   cache.marbleBump = finalizeTexture(canvas, 1, false);
   return cache.marbleBump;
+}
+
+export function getArenaStoneBumpTexture(): THREE.CanvasTexture {
+  if (cache.arenaStoneBump) return cache.arenaStoneBump;
+  const size = 128;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(405);
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 108 + Math.floor(rand() * 48);
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  cache.arenaStoneBump = finalizeTexture(canvas, 6, false);
+  return cache.arenaStoneBump;
 }
 
 export function getPowerPointRuneTexture(): THREE.CanvasTexture {
@@ -658,6 +677,7 @@ export function getRockCragBumpTexture(): THREE.CanvasTexture {
 export function disposeCachedTextures(): void {
   cache.marble?.dispose();
   cache.marbleBump?.dispose();
+  cache.arenaStoneBump?.dispose();
   cache.obsidian?.dispose();
   cache.obsidianBump?.dispose();
   cache.shifting?.dispose();
@@ -677,6 +697,7 @@ export function disposeCachedTextures(): void {
   cache.labels.clear();
   cache.marble = undefined;
   cache.marbleBump = undefined;
+  cache.arenaStoneBump = undefined;
   cache.obsidian = undefined;
   cache.obsidianBump = undefined;
   cache.shifting = undefined;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useArchonStore } from '../../game/store';
@@ -145,9 +145,6 @@ const BoardGamepadRaycaster: React.FC<{
       return;
     }
 
-    const rect = gl.domElement.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
     const cx = virtualCursorRuntime.x;
     const cy = virtualCursorRuntime.y;
     const camElems = camera.matrixWorldInverse.elements;
@@ -169,6 +166,9 @@ const BoardGamepadRaycaster: React.FC<{
       st.moveAnimation !== null;
 
     if (!dirty) return;
+
+    const rect = gl.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
 
     lastWasActiveOverCanvasRef.current = true;
     lastXRef.current = cx;
@@ -274,6 +274,7 @@ const AmbientParticles: React.FC<{ count: number; luminancePhase: number }> = Re
  */
 const BoardHighlights: React.FC = () => {
   const phase = useArchonStore((s) => s.phase);
+  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const hoveredTile = useArchonStore((s) => s.hoveredTile);
   const reachableTiles = useArchonStore((s) => s.reachableTiles);
   const validSpellCoords = useArchonStore((s) => s.validSpellCoords);
@@ -281,6 +282,7 @@ const BoardHighlights: React.FC = () => {
   const pieces = useArchonStore((s) => s.pieces);
 
   const pulseGroupRef = useRef<THREE.Group>(null);
+  const hoverGroupRef = useRef<THREE.Group>(null);
   const hoverCoreRef = useRef<THREE.Mesh>(null);
   const hoverGlowRef = useRef<THREE.Mesh>(null);
   const hoverUpperRef = useRef<THREE.Mesh>(null);
@@ -398,6 +400,22 @@ const BoardHighlights: React.FC = () => {
       }
     }
 
+    const st = useArchonStore.getState();
+    const isInteractive = st.phase === 'board' || st.phase === 'spell_target';
+    const activeHover = isInteractive ? st.hoveredTile : null;
+
+    if (!activeHover) {
+      if (hoverGroupRef.current) hoverGroupRef.current.visible = false;
+      if (hoverLightRef.current) hoverLightRef.current.intensity = 0;
+      return;
+    }
+
+    const [hx, , hz] = boardToWorld(activeHover.col, activeHover.row);
+    if (hoverGroupRef.current) {
+      hoverGroupRef.current.visible = true;
+      hoverGroupRef.current.position.set(hx, 0, hz);
+    }
+
     // Pulsing high-visibility Yellow -> Orange -> Red glow for the hovered tile diamond
     const colorWave = (Math.sin(t * 2.5) + 1) * 0.5;
     const c = hoverColorScratch.current;
@@ -428,6 +446,7 @@ const BoardHighlights: React.FC = () => {
       hoverUpperRef.current.position.y = 0.044 + glowPulse * 0.018;
     }
     if (hoverLightRef.current) {
+      hoverLightRef.current.position.set(hx, 0.55, hz);
       hoverLightRef.current.color.copy(c);
       hoverLightRef.current.intensity = 1.6 + glowPulse * 1.5;
     }
@@ -438,109 +457,110 @@ const BoardHighlights: React.FC = () => {
     [pieces, selectedPieceId]
   );
 
-  if (phase === 'transition') return null;
+  const showHighlights = phase === 'board' || phase === 'spell_target';
 
   return (
     <group>
-      <group ref={pulseGroupRef}>
-        {selectedPiece && (
-          <mesh
-            geometry={resources.targetRingGeo}
-            material={resources.selectMat}
-            position={[
-              boardToWorld(selectedPiece.col, selectedPiece.row)[0],
-              0.015,
-              boardToWorld(selectedPiece.col, selectedPiece.row)[2],
-            ]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
-          />
-        )}
-        {reachableTiles.map((r) => {
-          const [x, , z] = boardToWorld(r.col, r.row);
-          return (
+      {showHighlights && (
+        <group ref={pulseGroupRef}>
+          {selectedPiece && (
             <mesh
-              key={`reach_${r.col}_${r.row}`}
               geometry={resources.targetRingGeo}
-              material={r.isAttack ? resources.attackMat : resources.reachMat}
-              position={[x, 0.015, z]}
+              material={resources.selectMat}
+              position={[
+                boardToWorld(selectedPiece.col, selectedPiece.row)[0],
+                0.015,
+                boardToWorld(selectedPiece.col, selectedPiece.row)[2],
+              ]}
               rotation={[-Math.PI / 2, 0, 0]}
               dispose={null}
             />
-          );
-        })}
-        {validSpellCoords.map((c) => {
-          const [x, , z] = boardToWorld(c.col, c.row);
-          return (
-            <mesh
-              key={`spell_${c.col}_${c.row}`}
-              geometry={resources.targetRingGeo}
-              material={resources.spellMat}
-              position={[x, 0.016, z]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              dispose={null}
-            />
-          );
-        })}
-      </group>
-
-      {hoveredTile && (
-        <group
-          position={[
-            boardToWorld(hoveredTile.col, hoveredTile.row)[0],
-            0,
-            boardToWorld(hoveredTile.col, hoveredTile.row)[2],
-          ]}
-        >
-          {/* Dark contrast backing rim so diamond pops sharply even on bright white marble */}
-          <mesh
-            geometry={resources.hoverContrastGeo}
-            material={resources.hoverContrastMat}
-            position={[0, 0.017, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
-          />
-          {/* Wide additive pulsing outer glow aura */}
-          <mesh
-            ref={hoverGlowRef}
-            geometry={resources.hoverGlowGeo}
-            material={resources.hoverGlowMat}
-            position={[0, 0.022, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
-          />
-          {/* Bold vivid Yellow -> Orange -> Red core diamond */}
-          <mesh
-            ref={hoverCoreRef}
-            geometry={resources.hoverCoreGeo}
-            material={resources.hoverCoreMat}
-            position={[0, 0.026, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
-          />
-          {/* Elevated glowing holographic inner diamond rim */}
-          <mesh
-            ref={hoverUpperRef}
-            geometry={resources.hoverUpperGeo}
-            material={resources.hoverUpperMat}
-            position={[0, 0.045, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
-          />
-          {/* Dynamic colored glow illuminating the hovered tile & standing unit */}
-          <pointLight
-            ref={hoverLightRef}
-            position={[0, 0.55, 0]}
-            color="#ff7a00"
-            intensity={2.2}
-            distance={2.8}
-            decay={2}
-          />
+          )}
+          {reachableTiles.map((r) => {
+            const [x, , z] = boardToWorld(r.col, r.row);
+            return (
+              <mesh
+                key={`reach_${r.col}_${r.row}`}
+                geometry={resources.targetRingGeo}
+                material={r.isAttack ? resources.attackMat : resources.reachMat}
+                position={[x, 0.015, z]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                dispose={null}
+              />
+            );
+          })}
+          {validSpellCoords.map((c) => {
+            const [x, , z] = boardToWorld(c.col, c.row);
+            return (
+              <mesh
+                key={`spell_${c.col}_${c.row}`}
+                geometry={resources.targetRingGeo}
+                material={resources.spellMat}
+                position={[x, 0.016, z]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                dispose={null}
+              />
+            );
+          })}
         </group>
+      )}
+
+      {/* Permanently mounted hover diamond & light (intensity=0 when idle -> 0 WebGL shader recompiles!) */}
+      <group ref={hoverGroupRef} visible={showHighlights && hoveredTile !== null}>
+        <mesh
+          geometry={resources.hoverContrastGeo}
+          material={resources.hoverContrastMat}
+          position={[0, 0.017, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          dispose={null}
+        />
+        <mesh
+          ref={hoverGlowRef}
+          geometry={resources.hoverGlowGeo}
+          material={resources.hoverGlowMat}
+          position={[0, 0.022, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          dispose={null}
+        />
+        <mesh
+          ref={hoverCoreRef}
+          geometry={resources.hoverCoreGeo}
+          material={resources.hoverCoreMat}
+          position={[0, 0.026, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          dispose={null}
+        />
+        <mesh
+          ref={hoverUpperRef}
+          geometry={resources.hoverUpperGeo}
+          material={resources.hoverUpperMat}
+          position={[0, 0.045, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          dispose={null}
+        />
+      </group>
+      {graphicsQuality === 'high' && (
+        <pointLight
+          ref={hoverLightRef}
+          position={[0, 0.55, 0]}
+          color="#ff7a00"
+          intensity={0}
+          distance={2.8}
+          decay={2}
+        />
       )}
     </group>
   );
 };
+
+function pieceIdleSeed(pieceId: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < pieceId.length; i++) {
+    h ^= pieceId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 6283) / 1000;
+}
 
 /**
  * Single animated board piece wrapper handling smooth glide along BFS paths or teleport fade.
@@ -554,15 +574,28 @@ const AnimatedBoardPiece: React.FC<{
   onHover: (col: number, row: number) => void;
 }> = React.memo(({ piece, hpRatio, selected, moveAnimation, onSelect, onHover }) => {
   const groupRef = useRef<THREE.Group>(null);
+  const initializedRef = useRef(false);
   const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
   const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
+  const animSeed = useMemo(() => pieceIdleSeed(piece.id), [piece.id]);
   const boardTileUserData = useMemo(
     () => ({ boardTile: { col: piece.col, row: piece.row } }),
     [piece.col, piece.row]
   );
 
-  useFrame(() => {
+  // Seed position once on mount so React re-renders NEVER clobber in-flight moveAnimation positions
+  useLayoutEffect(() => {
+    if (!initializedRef.current && groupRef.current) {
+      groupRef.current.position.set(targetX, 0, targetZ);
+      groupRef.current.rotation.y = facingY;
+      initializedRef.current = true;
+    }
+  }, [targetX, targetZ, facingY]);
+
+  useFrame((_, delta) => {
     if (!groupRef.current) return;
+    const dt = Math.min(delta, 0.05);
+    const settleLerp = 1 - Math.exp(-16 * dt);
 
     // During combat transition, attacker & defender follow the unified 3-stage choreography
     // (approach -> levitate upward -> VS clash) and NEVER snap back to the start tile.
@@ -627,9 +660,9 @@ const AnimatedBoardPiece: React.FC<{
       }
     }
 
-    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, 0.28);
-    groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, targetZ, 0.28);
-    groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, 0, 0.25);
+    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, settleLerp);
+    groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, targetZ, settleLerp);
+    groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, 0, settleLerp);
     groupRef.current.rotation.y = facingY;
     groupRef.current.scale.set(1, 1, 1);
   });
@@ -637,7 +670,6 @@ const AnimatedBoardPiece: React.FC<{
   return (
     <group
       ref={groupRef}
-      position={[targetX, 0, targetZ]}
       rotation={[0, facingY, 0]}
       userData={boardTileUserData}
       onClick={(e) => {
@@ -657,6 +689,7 @@ const AnimatedBoardPiece: React.FC<{
         imprisoned={piece.imprisoned}
         showPedestal
         scale={0.88}
+        animSeed={animSeed}
       />
     </group>
   );
@@ -770,12 +803,20 @@ export const BoardScene: React.FC = () => {
   // Stable callbacks preserve React.memo across all 36 AnimatedBoardPiece instances
   const handleHover = useCallback(
     (col: number, row: number) => {
-      const cur = useArchonStore.getState().hoveredTile;
+      const st = useArchonStore.getState();
+      if (st.phase !== 'board' && st.phase !== 'spell_target') return;
+      const cur = st.hoveredTile;
       if (cur && cur.col === col && cur.row === row) return;
       setHoveredTile({ col, row });
     },
     [setHoveredTile]
   );
+
+  const handleClearHover = useCallback(() => {
+    if (useArchonStore.getState().hoveredTile !== null) {
+      setHoveredTile(null);
+    }
+  }, [setHoveredTile]);
 
   const livingPieces = useMemo(() => pieces.filter((p) => p.alive), [pieces]);
 
@@ -804,6 +845,8 @@ export const BoardScene: React.FC = () => {
         shadow-camera-right={8}
         shadow-camera-top={8}
         shadow-camera-bottom={-8}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.02}
       />
 
       {/* Cool/Crimson Dark-side rim light */}
@@ -841,8 +884,8 @@ export const BoardScene: React.FC = () => {
         tilesPickGroupRef={tilesPickGroupRef}
       />
 
-      {/* 3D Pieces (sharing cached merged prototypes!) */}
-      <group ref={piecesGroupRef}>
+      {/* 3D Pieces (sharing cached merged prototypes! Only the moving piece receives moveAnimation) */}
+      <group ref={piecesGroupRef} onPointerOut={handleClearHover}>
         {livingPieces.map((piece) => {
           const tile = getTile(piece.col, piece.row);
           const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
@@ -854,7 +897,7 @@ export const BoardScene: React.FC = () => {
               piece={piece}
               hpRatio={hpRatio}
               selected={piece.id === selectedPieceId}
-              moveAnimation={moveAnimation}
+              moveAnimation={moveAnimation?.pieceId === piece.id ? moveAnimation : null}
               onSelect={selectTile}
               onHover={handleHover}
             />

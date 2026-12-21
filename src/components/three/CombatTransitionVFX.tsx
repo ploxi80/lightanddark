@@ -500,7 +500,12 @@ export const CombatTransitionVFX: React.FC = () => {
       <pointLight ref={clashLightRef} color="#fffbeb" intensity={0} distance={9} decay={2} />
 
       {/* Spiraling / bursting energy sparks */}
-      <points ref={sparkPointsRef} geometry={resources.sparkGeo} material={resources.sparkMat} />
+      <points
+        ref={sparkPointsRef}
+        geometry={resources.sparkGeo}
+        material={resources.sparkMat}
+        dispose={null}
+      />
 
       {/* Temporary 3D Elemental miniature for Summon Elemental duels */}
       {combatSetup.attacker.isElemental && (

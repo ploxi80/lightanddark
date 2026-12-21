@@ -59,9 +59,14 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
   const orbitVelY = useRef(0);
   const zoomVel = useRef(0);
 
-  // Trigger smooth camera preset move
+  // Trigger smooth camera preset move (including returning to board after final combat gameover!)
   useEffect(() => {
-    if (phase === 'board' || phase === 'spell_target' || phase === 'menu') {
+    if (
+      phase === 'board' ||
+      phase === 'spell_target' ||
+      phase === 'menu' ||
+      phase === 'gameover'
+    ) {
       isLerpingPreset.current = true;
     }
     if (phase === 'combat' || phase === 'transition' || phase === 'menu') {
@@ -71,21 +76,33 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
     }
   }, [cameraPreset, cameraPresetTrigger, phase]);
 
-  // Seed combat camera (elevated swoop start on fresh reveal, direct snap on resume) & transition lookAt
+  // Seed combat camera (aspect-padded for narrow/portrait viewports; elevated swoop on fresh reveal)
   useEffect(() => {
     if (phase === 'combat') {
+      const aspect = size.width / Math.max(1, size.height);
+      const combatPad = aspect < 1.2 ? 1.2 / Math.max(0.62, aspect) : 1;
       if (arenaRevealStartedAt !== null) {
-        camera.position.copy(COMBAT_INTRO_START_POS);
+        const startPos = offsetVec.current
+          .copy(COMBAT_INTRO_START_POS)
+          .sub(COMBAT_INTRO_START_TARGET)
+          .multiplyScalar(combatPad)
+          .add(COMBAT_INTRO_START_TARGET);
+        camera.position.copy(startPos);
         camera.lookAt(COMBAT_INTRO_START_TARGET);
       } else {
-        camera.position.copy(COMBAT_CAM_POS);
+        const endPos = offsetVec.current
+          .copy(COMBAT_CAM_POS)
+          .sub(COMBAT_CAM_TARGET)
+          .multiplyScalar(combatPad)
+          .add(COMBAT_CAM_TARGET);
+        camera.position.copy(endPos);
         camera.lookAt(COMBAT_CAM_TARGET);
       }
     } else if (phase === 'transition' && combatSetup) {
       const [tx, , tz] = boardToWorld(combatSetup.tile.col, combatSetup.tile.row);
       lookAtVec.current.set(tx, 0.55, tz);
     }
-  }, [phase, camera, combatSetup, arenaRevealStartedAt]);
+  }, [phase, camera, combatSetup, arenaRevealStartedAt, size.width, size.height]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -150,12 +167,24 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
     }
 
     if (phase === 'combat') {
+      const aspect = size.width / Math.max(1, size.height);
+      const combatPad = aspect < 1.2 ? 1.2 / Math.max(0.62, aspect) : 1;
       const revealStart = useArchonStore.getState().arenaRevealStartedAt;
       if (revealStart !== null) {
         const reveal = sampleArenaReveal(revealStart, performance.now());
         if (!reveal.isComplete) {
           const p = reveal.openEased;
-          camera.position.lerpVectors(COMBAT_INTRO_START_POS, COMBAT_CAM_POS, p);
+          const startPos = offsetVec.current
+            .copy(COMBAT_INTRO_START_POS)
+            .sub(COMBAT_INTRO_START_TARGET)
+            .multiplyScalar(combatPad)
+            .add(COMBAT_INTRO_START_TARGET);
+          const endPos = targetVec.current
+            .copy(COMBAT_CAM_POS)
+            .sub(COMBAT_CAM_TARGET)
+            .multiplyScalar(combatPad)
+            .add(COMBAT_CAM_TARGET);
+          camera.position.lerpVectors(startPos, endPos, p);
           lookAtVec.current.lerpVectors(COMBAT_INTRO_START_TARGET, COMBAT_CAM_TARGET, p);
           camera.lookAt(lookAtVec.current);
           return;
@@ -168,10 +197,14 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
       }
       const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.9 : 0;
       const sy = shake > 0 ? (Math.random() - 0.5) * shake * 0.6 : 0;
-      camera.position.lerp(
-        targetVec.current.set(COMBAT_CAM_POS.x + sx, COMBAT_CAM_POS.y + sy, COMBAT_CAM_POS.z),
-        Math.min(1, dt * 8)
-      );
+      targetVec.current
+        .copy(COMBAT_CAM_POS)
+        .sub(COMBAT_CAM_TARGET)
+        .multiplyScalar(combatPad)
+        .add(COMBAT_CAM_TARGET);
+      targetVec.current.x += sx;
+      targetVec.current.y += sy;
+      camera.position.lerp(targetVec.current, Math.min(1, dt * 8));
       camera.lookAt(COMBAT_CAM_TARGET);
       return;
     }

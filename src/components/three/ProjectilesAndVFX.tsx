@@ -11,6 +11,9 @@ interface ProjectilesAndVFXProps {
 interface ActiveProjMeta {
   id: number;
   visualKind: ProjectileVisualKind;
+  initX: number;
+  initZ: number;
+  initYaw: number;
 }
 
 const MAX_AOE = 4;
@@ -46,7 +49,7 @@ const CachedProjectileMesh: React.FC<{ visualKind: ProjectileVisualKind }> = Rea
  */
 export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({ combatRef }) => {
   const [activeProjs, setActiveProjs] = useState<ActiveProjMeta[]>([]);
-  const projKeyRef = useRef('');
+  const projIdsRef = useRef<number[]>([]);
   const projGroupMapRef = useRef<Map<number, THREE.Group>>(new Map());
 
   const aoeGroupRefs = useRef<Array<THREE.Group | null>>([]);
@@ -77,6 +80,17 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
     return { aoeOuterRing, aoeInnerRing, aoeDome, slashArc, sparkGeo, sparkMat };
   }, []);
 
+  // Pre-seed instanceColor on mount so USE_INSTANCING_COLOR compiles during the portal veil hold (no first-hit hitch!)
+  useEffect(() => {
+    const sparkInst = sparkInstancedRef.current;
+    if (sparkInst) {
+      tmpColor.set('#ffffff');
+      sparkInst.setColorAt(0, tmpColor);
+      if (sparkInst.instanceColor) sparkInst.instanceColor.needsUpdate = true;
+      sparkInst.count = 0;
+    }
+  }, [tmpColor]);
+
   useEffect(() => {
     return () => {
       sharedGeos.aoeOuterRing.dispose();
@@ -92,11 +106,29 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
     const sim = combatRef.current;
     const t = state.clock.elapsedTime;
 
-    // 1. Sync active projectile React list ONLY when IDs change (spawn/hit)
-    const key = sim.projectiles.map((p) => p.id).join(',');
-    if (key !== projKeyRef.current) {
-      projKeyRef.current = key;
-      setActiveProjs(sim.projectiles.map((p) => ({ id: p.id, visualKind: p.visualKind })));
+    // 1. Sync active projectile React list ONLY when IDs change (zero per-frame string/array allocations!)
+    const prevIds = projIdsRef.current;
+    const projs = sim.projectiles;
+    let changed = prevIds.length !== projs.length;
+    if (!changed) {
+      for (let i = 0; i < projs.length; i++) {
+        if (prevIds[i] !== projs[i].id) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      projIdsRef.current = projs.map((p) => p.id);
+      setActiveProjs(
+        projs.map((p) => ({
+          id: p.id,
+          visualKind: p.visualKind,
+          initX: p.x,
+          initZ: p.z,
+          initYaw: Math.atan2(p.vx, p.vz),
+        }))
+      );
     }
 
     // Update every active projectile's transform & weapon-specific flight animation at 60 FPS!
@@ -220,6 +252,8 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       {activeProjs.map((meta) => (
         <group
           key={meta.id}
+          position={[meta.initX, 0.78, meta.initZ]}
+          rotation={[0, meta.initYaw, 0]}
           ref={(el) => {
             if (el) projGroupMapRef.current.set(meta.id, el);
             else projGroupMapRef.current.delete(meta.id);
@@ -238,7 +272,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
           }}
           visible={false}
         >
-          <mesh geometry={sharedGeos.aoeOuterRing} rotation={[-Math.PI / 2, 0, 0]} dispose={null}>
+          <mesh geometry={sharedGeos.aoeOuterRing} rotation={[-Math.PI / 2, 0, 0]}>
             <meshBasicMaterial
               ref={(el) => {
                 aoeRingMats.current[i] = el;
@@ -254,7 +288,6 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
             geometry={sharedGeos.aoeInnerRing}
             position={[0, 0.05, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
-            dispose={null}
           >
             <meshBasicMaterial
               ref={(el) => {
@@ -267,7 +300,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
               depthWrite={false}
             />
           </mesh>
-          <mesh geometry={sharedGeos.aoeDome} position={[0, 0.35, 0]} dispose={null}>
+          <mesh geometry={sharedGeos.aoeDome} position={[0, 0, 0]}>
             <meshBasicMaterial
               ref={(el) => {
                 aoeDomeMats.current[i] = el;
@@ -291,7 +324,6 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
           }}
           geometry={sharedGeos.slashArc}
           visible={false}
-          dispose={null}
         >
           <meshBasicMaterial
             ref={(el) => {
@@ -310,6 +342,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       <instancedMesh
         ref={sparkInstancedRef}
         args={[sharedGeos.sparkGeo, sharedGeos.sparkMat, MAX_SPARKS]}
+        count={0}
         frustumCulled={false}
         dispose={null}
       />

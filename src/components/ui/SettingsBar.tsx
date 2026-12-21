@@ -22,7 +22,7 @@ export const SettingsBar: React.FC = () => {
   const showCameraButtons = isBoardPhase && renderMode === '3d';
 
   return (
-    <div className="pointer-events-auto flex items-center gap-1.5 panel-glass rounded-xl px-2.5 py-1.5 text-xs">
+    <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 panel-glass rounded-xl px-2.5 py-1.5 text-xs max-w-full">
       {showCameraButtons && (
         <div className="flex items-center gap-1 pr-2 border-r border-amber-500/25">
           <span className="text-[10px] uppercase tracking-wider text-amber-300/70 mr-1 hidden sm:inline">

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { verifySplashPassphrase } from '../../game/auth';
 import { musicManager } from '../../audio/music';
+import { soundManager } from '../../audio/sound';
 import { useArchonStore } from '../../game/store';
 
 interface SplashScreenProps {
@@ -12,7 +13,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onUnlock }) => {
 
   const [value, setValue] = useState('');
   const [failed, setFailed] = useState(false);
-  const [shakeKey, setShakeKey] = useState(0);
+  const [shaking, setShaking] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Warm-cache haupt.mp3 while on the Splash Screen so unlocking starts music immediately
@@ -23,15 +24,18 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onUnlock }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    soundManager.unlock();
     if (verifySplashPassphrase(value)) {
       setFailed(false);
+      setShaking(false);
       musicManager.unlockAndPlayMenu();
       onUnlock();
       return;
     }
 
     setFailed(true);
-    setShakeKey((k) => k + 1);
+    setShaking(false);
+    window.requestAnimationFrame(() => setShaking(true));
     setValue('');
     inputRef.current?.focus();
   };
@@ -108,12 +112,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onUnlock }) => {
           }}
         />
 
-        {/* Password Input Form (no letters, digits, placeholder, or length hint) */}
+        {/* Password Input Form (keeps input mounted & focused across wrong attempts) */}
         <form
-          key={shakeKey}
           onSubmit={handleSubmit}
+          onAnimationEnd={() => setShaking(false)}
           className={`w-full max-w-xs flex flex-col items-center gap-3.5 ${
-            failed && shakeKey > 0 ? 'splash-shake' : ''
+            shaking ? 'splash-shake' : ''
           }`}
         >
           <input

@@ -248,9 +248,11 @@ export interface ArchonStore {
   luminanceDirection: 1 | -1;
   pendingPeakReverse: boolean;
   noCombatCycles: number;
+  combatOccurredThisCycle: boolean;
   spellsUsed: Record<Faction, Record<SpellId, boolean>>;
   homePpDrain: Record<Faction, number>;
   lastElemental: ElementalTypeId | null;
+  lastSpellCast: { seq: number; spellId: SpellId } | null;
 
   // Selection, Hover & Animations
   selectedPieceId: string | null;
@@ -436,14 +438,17 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     let luminanceDirection = partialUpdates.luminanceDirection ?? state.luminanceDirection;
     let pendingPeakReverse = partialUpdates.pendingPeakReverse ?? state.pendingPeakReverse;
     let cycleTurn = state.cycleTurn;
+    const combatThisCycle = state.combatOccurredThisCycle || hadCombat;
     let noCombatCycles = hadCombat ? 0 : state.noCombatCycles;
     let peakTriggered: Faction | null = null;
     const logsToAdd = [...extraLogs];
 
     if (isEndOfCycle) {
       cycleTurn += 1;
-      if (!hadCombat) {
+      if (!combatThisCycle) {
         noCombatCycles += 1;
+      } else {
+        noCombatCycles = 0;
       }
       const adv = advanceLuminanceCycle(
         luminancePhase,
@@ -489,6 +494,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       pendingPeakReverse,
       cycleTurn,
       noCombatCycles,
+      combatOccurredThisCycle: isEndOfCycle ? false : combatThisCycle,
       currentTurn: getOppositeFaction(state.currentTurn),
       selectedPieceId: null,
       reachableTiles: [],
@@ -551,9 +557,11 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     luminanceDirection: 1,
     pendingPeakReverse: false,
     noCombatCycles: 0,
+    combatOccurredThisCycle: false,
     spellsUsed: createInitialSpellsUsed(),
     homePpDrain: { light: 0, dark: 0 },
     lastElemental: null,
+    lastSpellCast: null,
 
     selectedPieceId: null,
     reachableTiles: [],
@@ -609,9 +617,11 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         luminanceDirection: 1,
         pendingPeakReverse: false,
         noCombatCycles: 0,
+        combatOccurredThisCycle: false,
         spellsUsed: createInitialSpellsUsed(),
         homePpDrain: { light: 0, dark: 0 },
         lastElemental: null,
+        lastSpellCast: null,
         selectedPieceId: null,
         reachableTiles: [],
         hoveredTile: null,
@@ -772,7 +782,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     selectTile: (col, row) => {
       const state = get();
-      if (state.aiThinking) return;
+      if (state.aiThinking || !state.isHumanTurn()) return;
 
       // Handle spell targeting mode
       if (state.phase === 'spell_target' && state.spellTarget) {
@@ -791,6 +801,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
             ...state.homePpDrain,
             [faction]: Math.min(7, state.homePpDrain[faction] + 1),
           },
+          lastSpellCast: { seq: (state.lastSpellCast?.seq ?? 0) + 1, spellId: id },
           stats: {
             ...state.stats,
             lightSpellsCast:
@@ -838,6 +849,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
         if (spellId === 'summon_elemental' && targetPiece) {
           const elementalId = pickRandomElemental(state.lastElemental);
+          const consumed = consumeSpell(casterFaction, 'summon_elemental');
           const setup = buildCombatSetup(
             null,
             elementalId,
@@ -846,10 +858,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
             col,
             row,
             state.luminancePhase,
-            state.homePpDrain,
+            consumed.homePpDrain,
             'summon_elemental'
           );
-          const consumed = consumeSpell(casterFaction, 'summon_elemental');
           const now = performance.now();
           set({
             ...consumed,
@@ -1071,8 +1082,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     executeMove: (pieceId, toCol, toRow, providedPath) => {
       const state = get();
+      if (state.phase !== 'board') return;
       const piece = state.pieces.find((p) => p.id === pieceId && p.alive);
-      if (!piece || piece.imprisoned) return;
+      if (!piece || piece.imprisoned || piece.faction !== state.currentTurn) return;
 
       const def = getUnitDef(piece.unitId);
       const reachable = getReachableTiles(piece, state.pieces);
@@ -1168,6 +1180,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       // Shift Time executes immediately
       if (spellId === 'shift_time') {
         const atPeak = state.luminancePhase === 0 || state.luminancePhase === LUMINANCE_MAX;
+        const cancellingReverse = atPeak && state.pendingPeakReverse;
         const nextDir: 1 | -1 = state.luminanceDirection === 1 ? -1 : 1;
         const faction = state.currentTurn;
         finishTurn(
@@ -1175,7 +1188,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           false,
           [
             {
-              text: atPeak
+              text: cancellingReverse
+                ? `Shift Time hebt den ausstehenden Peak Reverse wieder auf!`
+                : atPeak
                 ? `Shift Time (Peak Reverse)! Beim nächsten Zykluswechsel springt das Brett ins Extrem!`
                 : `Shift Time! Der Luminanz-Zyklus kehrt seine Richtung um.`,
               tone: 'spell',
@@ -1192,6 +1207,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
               ...state.homePpDrain,
               [faction]: Math.min(7, state.homePpDrain[faction] + 1),
             },
+            lastSpellCast: { seq: (state.lastSpellCast?.seq ?? 0) + 1, spellId: 'shift_time' },
             stats: {
               ...state.stats,
               lightSpellsCast:
@@ -1244,6 +1260,10 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     selectRevivePiece: (pieceId) => {
       const state = get();
       if (state.phase !== 'spell_target' || state.spellTarget?.spellId !== 'revive') return;
+      const fallen = state.pieces.find(
+        (p) => p.id === pieceId && !p.alive && p.faction === state.spellTarget!.casterFaction
+      );
+      if (!fallen) return;
       const spawns = getValidSpellTargets(
         'revive',
         2,
@@ -1277,6 +1297,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     executeAiSpell: (spellId, params) => {
       const state = get();
+      if (state.phase !== 'board') return;
       const faction = state.currentTurn;
       const check = isSpellCastable(
         spellId,
@@ -1292,6 +1313,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         return;
       }
 
+      const isCoordIn = (coords: readonly Coord[], col: number, row: number) =>
+        coords.some((c) => c.col === col && c.row === row);
+
       const consumeSpell = () => ({
         spellsUsed: {
           ...state.spellsUsed,
@@ -1301,6 +1325,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           ...state.homePpDrain,
           [faction]: Math.min(7, state.homePpDrain[faction] + 1),
         },
+        lastSpellCast: { seq: (state.lastSpellCast?.seq ?? 0) + 1, spellId },
         stats: {
           ...state.stats,
           lightSpellsCast:
@@ -1311,8 +1336,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       });
 
       if (spellId === 'heal' && params?.firstPieceId) {
-        const target = state.pieces.find((p) => p.id === params.firstPieceId);
-        if (!target) return;
+        const target = state.pieces.find((p) => p.id === params.firstPieceId && p.alive);
+        const valid = getValidSpellTargets('heal', 1, faction, state.pieces, state.luminancePhase);
+        if (!target || !isCoordIn(valid, target.col, target.row)) return;
         const updated = state.pieces.map((p) => (p.id === target.id ? { ...p, wounds: 0 } : p));
         finishTurn(
           updated,
@@ -1329,8 +1355,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       }
 
       if (spellId === 'imprison' && params?.firstPieceId) {
-        const target = state.pieces.find((p) => p.id === params.firstPieceId);
-        if (!target) return;
+        const target = state.pieces.find((p) => p.id === params.firstPieceId && p.alive);
+        const valid = getValidSpellTargets('imprison', 1, faction, state.pieces, state.luminancePhase);
+        if (!target || !isCoordIn(valid, target.col, target.row)) return;
         const updated = state.pieces.map((p) =>
           p.id === target.id ? { ...p, imprisoned: true } : p
         );
@@ -1349,8 +1376,15 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       }
 
       if (spellId === 'summon_elemental' && params?.firstPieceId) {
-        const target = state.pieces.find((p) => p.id === params.firstPieceId);
-        if (!target) return;
+        const target = state.pieces.find((p) => p.id === params.firstPieceId && p.alive);
+        const valid = getValidSpellTargets(
+          'summon_elemental',
+          1,
+          faction,
+          state.pieces,
+          state.luminancePhase
+        );
+        if (!target || !isCoordIn(valid, target.col, target.row)) return;
         const elementalId = pickRandomElemental(state.lastElemental);
         const consumed = consumeSpell();
         const setup = buildCombatSetup(
@@ -1368,6 +1402,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         set({
           ...consumed,
           lastElemental: elementalId,
+          spellTarget: null,
+          validSpellCoords: [],
+          spellPanelOpen: false,
           moveAnimation: null,
           combatSetup: setup,
           combatTransition: createCombatTransitionState(now, null, 'summon_elemental', null),
@@ -1381,9 +1418,12 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       }
 
       if (spellId === 'revive' && params?.revivePieceId && params?.targetCoord) {
-        const fallen = state.pieces.find((p) => p.id === params.revivePieceId);
-        if (!fallen) return;
+        const fallen = state.pieces.find(
+          (p) => p.id === params.revivePieceId && !p.alive && p.faction === faction
+        );
         const { col, row } = params.targetCoord;
+        const valid = getValidSpellTargets('revive', 2, faction, state.pieces, state.luminancePhase);
+        if (!fallen || !isCoordIn(valid, col, row)) return;
         const updated = state.pieces.map((p) =>
           p.id === fallen.id
             ? { ...p, alive: true, wounds: 0, imprisoned: false, col, row }
@@ -1404,9 +1444,19 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       }
 
       if (spellId === 'exchange' && params?.firstPieceId && params?.secondPieceId) {
-        const a = state.pieces.find((p) => p.id === params.firstPieceId);
-        const b = state.pieces.find((p) => p.id === params.secondPieceId);
+        const a = state.pieces.find((p) => p.id === params.firstPieceId && p.alive);
+        const b = state.pieces.find((p) => p.id === params.secondPieceId && p.alive);
         if (!a || !b) return;
+        const valid1 = getValidSpellTargets('exchange', 1, faction, state.pieces, state.luminancePhase);
+        const valid2 = getValidSpellTargets(
+          'exchange',
+          2,
+          faction,
+          state.pieces,
+          state.luminancePhase,
+          a.id
+        );
+        if (!isCoordIn(valid1, a.col, a.row) || !isCoordIn(valid2, b.col, b.row)) return;
         const updated = state.pieces.map((p) => {
           if (p.id === a.id) return { ...p, col: b.col, row: b.row };
           if (p.id === b.id) return { ...p, col: a.col, row: a.row };
@@ -1427,9 +1477,19 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       }
 
       if (spellId === 'teleport' && params?.firstPieceId && params?.targetCoord) {
-        const mover = state.pieces.find((p) => p.id === params.firstPieceId);
+        const mover = state.pieces.find((p) => p.id === params.firstPieceId && p.alive);
         if (!mover) return;
         const { col, row } = params.targetCoord;
+        const valid1 = getValidSpellTargets('teleport', 1, faction, state.pieces, state.luminancePhase);
+        const valid2 = getValidSpellTargets(
+          'teleport',
+          2,
+          faction,
+          state.pieces,
+          state.luminancePhase,
+          mover.id
+        );
+        if (!isCoordIn(valid1, mover.col, mover.row) || !isCoordIn(valid2, col, row)) return;
         const consumed = consumeSpell();
         const defender = getPieceAt(state.pieces, col, row);
         if (defender && defender.faction !== faction) {
@@ -1457,6 +1517,9 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           };
           set({
             ...consumed,
+            spellTarget: null,
+            validSpellCoords: [],
+            spellPanelOpen: false,
             moveAnimation: teleportMoveAnim,
             combatSetup: setup,
             combatTransition: createCombatTransitionState(
@@ -1520,7 +1583,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     resolveCombat: (outcome) => {
       const state = get();
       const setup = state.combatSetup;
-      if (!setup) return;
+      if (state.phase !== 'combat' || !setup) return;
 
       const { attacker, defender, tile, tileLabel } = setup;
       const attDef = getUnitDef(attacker.unitId);

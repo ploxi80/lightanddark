@@ -65,8 +65,17 @@ export const GamepadSettingsModal: React.FC = () => {
   };
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="panel-glass w-full max-w-xl max-h-[88vh] rounded-3xl p-6 border-amber-400/45 shadow-2xl flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Einstellungen"
+      onClick={() => setSettingsOpen(false)}
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="panel-glass w-full max-w-xl max-h-[88vh] rounded-3xl p-6 border-amber-400/45 shadow-2xl flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
@@ -208,9 +217,20 @@ export const GamepadSettingsModal: React.FC = () => {
                 max={100}
                 step={5}
                 value={soundPct}
-                onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
-                onMouseUp={() => {
-                  if (!muted && soundVolume > 0.01) soundManager.playSelect();
+                onChange={(e) => {
+                  const next = Number(e.target.value) / 100;
+                  setSoundVolume(next);
+                  soundManager.setVolume(next);
+                }}
+                onPointerUp={() => {
+                  const vol = useArchonStore.getState().soundVolume;
+                  if (!muted && vol > 0.01) soundManager.playSelect();
+                }}
+                onKeyUp={(e) => {
+                  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+                    const vol = useArchonStore.getState().soundVolume;
+                    if (!muted && vol > 0.01) soundManager.playSelect();
+                  }
                 }}
                 aria-label="Sound-Effekte Lautstärke"
                 className="flex-1 accent-sky-400 h-2 bg-black/50 rounded-lg cursor-pointer"

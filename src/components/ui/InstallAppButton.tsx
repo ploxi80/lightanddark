@@ -1,66 +1,32 @@
 import React, { useEffect, useState } from 'react';
-
-interface BeforeInstallPromptEvent extends Event {
-  readonly platforms: string[];
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
-}
-
-function isStandaloneDisplay(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-    Boolean((navigator as unknown as { standalone?: boolean }).standalone)
-  );
-}
+import {
+  getPwaInstallSnapshot,
+  initPwaInstallListener,
+  subscribePwaInstall,
+  triggerPwaInstall,
+} from '../../game/pwaInstall';
 
 /**
- * Captures Chrome/Chromebook's `beforeinstallprompt` event so the player can install
- * "Light and Dark" as a standalone desktop/Chromebook app with one click right from the Main Menu.
- * Automatically hides once installed or already running in standalone app mode.
+ * Displays a one-click PWA install button in the Main Menu using the globally captured
+ * `beforeinstallprompt` event (so prompts fired during the SplashScreen are never missed).
  */
 export const InstallAppButton: React.FC = () => {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [installed, setInstalled] = useState<boolean>(() => isStandaloneDisplay());
+  const [snap, setSnap] = useState(() => getPwaInstallSnapshot());
 
   useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const onAppInstalled = () => {
-      setInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onAppInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onAppInstalled);
-    };
+    initPwaInstallListener();
+    setSnap(getPwaInstallSnapshot());
+    return subscribePwaInstall(setSnap);
   }, []);
 
-  if (installed || !deferredPrompt) return null;
-
-  const handleInstall = async () => {
-    try {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setInstalled(true);
-      }
-      setDeferredPrompt(null);
-    } catch {
-      setDeferredPrompt(null);
-    }
-  };
+  if (snap.installed || !snap.canInstall) return null;
 
   return (
     <button
       type="button"
-      onClick={handleInstall}
+      onClick={() => {
+        void triggerPwaInstall();
+      }}
       title="Light and Dark als App installieren (Chrome / Chromebook)"
       aria-label="App installieren"
       className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 hover:text-emerald-100 text-xs font-semibold transition"

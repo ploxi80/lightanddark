@@ -59,18 +59,18 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
         {/* Turn & Score Banner */}
         <div
           key={`hud-turn-${turnBannerSeq}`}
-          className={`pointer-events-auto lg:justify-self-start rounded-2xl px-4 py-2.5 flex items-center gap-4 ${
+          className={`pointer-events-auto lg:justify-self-start rounded-2xl px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-4 max-w-full ${
             isLightTurn
               ? 'panel-light turn-hud-pulse-light'
               : 'panel-dark turn-hud-pulse-dark'
           }`}
         >
-          <div className="min-w-[176px]">
+          <div className="min-w-0 sm:min-w-[176px]">
             <div className="text-[10px] uppercase tracking-widest text-slate-400 whitespace-nowrap">
               Zyklus {cycleTurn} {aiThinking ? '• KI denkt…' : ''}
             </div>
             <div
-              className={`font-display text-base sm:text-lg font-bold whitespace-nowrap ${
+              className={`font-display text-sm sm:text-lg font-bold whitespace-nowrap ${
                 isLightTurn ? 'text-amber-200' : 'text-rose-300'
               }`}
             >
@@ -78,16 +78,16 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
             </div>
           </div>
 
-          <div className="h-8 w-px bg-white/10" />
+          <div className="hidden sm:block h-8 w-px bg-white/10" />
 
-          <div className="flex items-center gap-3 text-xs tabular-nums">
-            <div className="text-center min-w-[74px]">
+          <div className="flex items-center gap-2.5 sm:gap-3 text-xs tabular-nums">
+            <div className="text-center min-w-[64px] sm:min-w-[74px]">
               <div className="text-[10px] text-amber-300/80 uppercase">Light</div>
               <div className="font-bold text-amber-100 whitespace-nowrap">
                 {lightLiving} Fig · {ppCounts.light}/5 PP
               </div>
             </div>
-            <div className="text-center min-w-[74px]">
+            <div className="text-center min-w-[64px] sm:min-w-[74px]">
               <div className="text-[10px] text-rose-300/80 uppercase">Dark</div>
               <div className="font-bold text-rose-100 whitespace-nowrap">
                 {darkLiving} Fig · {ppCounts.dark}/5 PP
@@ -152,9 +152,9 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
       </div>
 
       {/* Bottom Area: Unit Inspector + Spell Button + Action Log */}
-      <div className="flex items-end justify-between gap-3">
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2 sm:gap-3">
         {/* Left: Hover / Selected Unit Inspector Card */}
-        <div className="pointer-events-auto w-72 sm:w-80">
+        <div className="pointer-events-auto w-full sm:w-72 md:w-80">
           {inspectedPiece ? (
             (() => {
               const def = getUnitDef(inspectedPiece.unitId);

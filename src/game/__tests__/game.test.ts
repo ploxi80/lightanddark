@@ -6,9 +6,11 @@ import {
   BoardGamepadController,
   DEFAULT_GAMEPAD_DEADZONE,
   DEFAULT_GAMEPAD_SENSITIVITY,
+  getGamepadBySlot,
   readGamepadCombatInput,
   resolveActiveGamepadSlot,
 } from '../gamepad';
+import { getTaperedTubeGeo } from '../../components/three/models/geometryUtils';
 import {
   pickBoardTileFromRay,
   resolveBoardTileFromIntersections,
@@ -2177,5 +2179,317 @@ describe('Turn Banner Sequencing & Audio Feedback', () => {
     // Procedural turn sounds execute cleanly in headless test env
     expect(() => soundManager.playTurnChange('light')).not.toThrow();
     expect(() => soundManager.playTurnChange('dark')).not.toThrow();
+  });
+});
+
+describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
+  it('maintains exact full projectile speed for diagonal keyboard and partial analog stick free-aim', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'light_archer_1',
+        unitId: 'archer',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 8,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'dark_goblin_1',
+        unitId: 'goblin',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 8,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+
+    // 1. Diagonal keyboard move (moveX: 1, moveZ: 1) with no explicit aim
+    const simDiag = createCombatState(setup, 'classic', 11, false, 'free');
+    simDiag.attacker.cooldown = 0;
+    stepCombatSimulation(
+      simDiag,
+      { moveX: 1, moveZ: 1, fire: true },
+      { moveX: 0, moveZ: 0, fire: false },
+      0.02
+    );
+    expect(simDiag.projectiles.length).toBe(1);
+    const diagSpeed = Math.hypot(simDiag.projectiles[0].vx, simDiag.projectiles[0].vz);
+    expect(diagSpeed).toBeCloseTo(simDiag.attacker.shotSpeed, 3);
+
+    // 2. Partial analog stick tilt (moveX: 0.2, moveZ: 0) with no explicit aim
+    const simTilt = createCombatState(setup, 'classic', 11, false, 'free');
+    simTilt.attacker.cooldown = 0;
+    stepCombatSimulation(
+      simTilt,
+      { moveX: 0.2, moveZ: 0, fire: true },
+      { moveX: 0, moveZ: 0, fire: false },
+      0.02
+    );
+    expect(simTilt.projectiles.length).toBe(1);
+    const tiltSpeed = Math.hypot(simTilt.projectiles[0].vx, simTilt.projectiles[0].vz);
+    expect(tiltSpeed).toBeCloseTo(simTilt.attacker.shotSpeed, 3);
+  });
+
+  it('caps Phoenix & Banshee AoE rings to exactly 4 ticks without exceeding max stated damage', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'light_phoenix',
+        unitId: 'phoenix',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 18,
+        maxHp: 18,
+        colorBonus: 3,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'dark_dragon',
+        unitId: 'dragon',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 24,
+        maxHp: 24,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+
+    const sim = createCombatState(setup, 'classic', 7, false, 'free');
+    sim.attacker.cooldown = 0;
+    sim.attacker.x = 0;
+    sim.attacker.z = 0;
+    sim.defender.x = 1.3;
+    sim.defender.z = 0;
+
+    let hitCount = 0;
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+    stepCombatSimulation(sim, { moveX: 0, moveZ: 0, fire: true }, idle, 1 / 60);
+    for (let i = 0; i < 65; i++) {
+      const evs = stepCombatSimulation(sim, idle, idle, 1 / 60);
+      hitCount += evs.filter((e) => e.type === 'hit').length;
+    }
+
+    const totalDamage = 24 - sim.defender.hp;
+    expect(hitCount).toBe(4);
+    expect(totalDamage).toBeGreaterThan(5);
+    expect(totalDamage).toBeLessThanOrEqual(10);
+  });
+
+  it('prevents AI & store from illegally Teleport-attacking enemies on protected Power Points', () => {
+    useArchonStore.getState().startNewGame({ gameMode: '1p_dark' });
+    const pieces = useArchonStore.getState().pieces.map((p) => {
+      if (p.id === 'knight_1') return { ...p, col: 2, row: 4, alive: true };
+      if (p.id === 'goblin_1') return { ...p, col: 4, row: 4, alive: true }; // On Power Point E5!
+      return p;
+    });
+    useArchonStore.setState({ pieces, currentTurn: 'light', phase: 'board' });
+
+    // executeAiSpell must reject Teleport onto enemy on Power Point E5 (4, 4)
+    useArchonStore.getState().executeAiSpell('teleport', {
+      firstPieceId: 'knight_1',
+      targetCoord: { col: 4, row: 4 },
+    });
+    expect(useArchonStore.getState().phase).toBe('board');
+    expect(useArchonStore.getState().spellsUsed.light.teleport).toBe(false);
+  });
+
+  it('guards resolveCombat outside combat phase, tracks noCombatCycles accurately, and logs Peak Reverse cancellation', () => {
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    const pieces = useArchonStore.getState().pieces.map((p) => {
+      if (p.id === 'knight_1') return { ...p, col: 4, row: 4, alive: true };
+      if (p.id === 'goblin_1') return { ...p, col: 5, row: 4, alive: true };
+      return p;
+    });
+    useArchonStore.setState({ pieces, currentTurn: 'light', phase: 'board' });
+
+    // Enter combat, return to menu, then call resolveCombat -> MUST be ignored while in menu!
+    useArchonStore.getState().executeMove('knight_1', 5, 4);
+    useArchonStore.getState().enterCombatFromTransition();
+    useArchonStore.getState().returnToMenu();
+    useArchonStore.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 8,
+      defenderRemainingHp: 0,
+      durationSec: 4,
+    });
+    expect(useArchonStore.getState().phase).toBe('menu');
+
+    // Resume combat and resolve cleanly -> Light fought this cycle, so after Dark moves non-combat, noCombatCycles stays 0!
+    useArchonStore.getState().resumeGame();
+    useArchonStore.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 8,
+      defenderRemainingHp: 0,
+      durationSec: 4,
+    });
+    expect(useArchonStore.getState().phase).toBe('board');
+    expect(useArchonStore.getState().currentTurn).toBe('dark');
+
+    const darkMover = useArchonStore
+      .getState()
+      .pieces.find((p) => p.alive && p.faction === 'dark' && p.unitId === 'goblin')!;
+    const darkMove = getReachableTiles(darkMover, useArchonStore.getState().pieces).find(
+      (r) => !r.isAttack
+    )!;
+    useArchonStore.getState().executeMove(darkMover.id, darkMove.col, darkMove.row);
+    expect(useArchonStore.getState().noCombatCycles).toBe(0);
+
+    // Double Shift Time at peak logs cancellation clearly
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    useArchonStore.setState({ luminancePhase: 0, luminanceDirection: 1, currentTurn: 'light' });
+    useArchonStore.getState().beginSpell('shift_time');
+    useArchonStore.getState().beginSpell('shift_time');
+    expect(useArchonStore.getState().logs[0]?.text).toContain('hebt den ausstehenden Peak Reverse');
+  });
+
+  it('keeps Banshee AI pursuing during own active scream and makes opponents evade Banshee screams', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 3,
+      attacker: {
+        pieceId: 'dark_banshee',
+        unitId: 'banshee',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 4,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'light_knight',
+        unitId: 'knight',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+    const sim = createCombatState(setup, 'classic', 13, false, 'free');
+    sim.attacker.cooldown = 0;
+    sim.attacker.x = -1.2;
+    sim.attacker.z = 0;
+    sim.defender.x = 1.2;
+    sim.defender.z = 0;
+
+    // Trigger Banshee scream
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, fire: true },
+      { moveX: 0, moveZ: 0, fire: false },
+      1 / 60
+    );
+    expect(sim.aoeRings.length).toBe(1);
+
+    // Banshee must steer TOWARD Knight (+X) while screaming (not flee!), and Knight must steer AWAY (+X)!
+    const bansheeInput = computeCombatAiInput(sim, 'attacker', 'hard');
+    const knightInput = computeCombatAiInput(sim, 'defender', 'hard');
+    expect(bansheeInput.moveX).toBeGreaterThan(0.2);
+    expect(knightInput.moveX).toBeGreaterThan(0.2);
+  });
+
+  it('never fires Enhanced Arena traps on frame 1 without a telegraph', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 3,
+      attacker: {
+        pieceId: 'light_knight',
+        unitId: 'knight',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 10,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'dark_goblin',
+        unitId: 'goblin',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 10,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+    for (let seed = 1; seed <= 30; seed++) {
+      const sim = createCombatState(setup, 'enhanced', seed, false, 'free');
+      const evs = stepCombatSimulation(sim, idle, idle, 1 / 60);
+      expect(evs.some((e) => e.type === 'trap_trigger')).toBe(false);
+    }
+  });
+
+  it('generates outward-facing triangle normals in getTaperedTubeGeo and preserves physical gamepad slots', () => {
+    const geo = getTaperedTubeGeo(
+      'test_outward_normals',
+      [
+        [0, 0, 0],
+        [0, 0.5, 0],
+        [0, 1.0, 0],
+      ],
+      0.2,
+      0.1,
+      8,
+      8
+    );
+    const pos = geo.getAttribute('position');
+    const idx = geo.getIndex()!;
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const triNorm = new THREE.Vector3();
+    const outward = new THREE.Vector3();
+
+    let outwardDots = 0;
+    let totalTris = 0;
+    for (let i = 0; i < idx.count; i += 3) {
+      a.fromBufferAttribute(pos, idx.getX(i));
+      b.fromBufferAttribute(pos, idx.getX(i + 1));
+      c.fromBufferAttribute(pos, idx.getX(i + 2));
+      e1.subVectors(b, a);
+      e2.subVectors(c, a);
+      triNorm.crossVectors(e1, e2).normalize();
+      outward.set((a.x + b.x + c.x) / 3, 0, (a.z + b.z + c.z) / 3).normalize();
+      if (triNorm.dot(outward) > 0.5) outwardDots++;
+      totalTris++;
+    }
+    expect(outwardDots).toBe(totalTris);
+
+    // Physical slot stability: if GP1 (index 0) is null and GP2 (index 1) is connected, slot 0 must be null!
+    const gp2 = makeMockGamepad({});
+    (gp2 as unknown as { index: number }).index = 1;
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [null, gp2],
+    });
+    try {
+      expect(getGamepadBySlot(0)).toBeNull();
+      expect(getGamepadBySlot(1)).toBe(gp2);
+    } finally {
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: origGetGamepads,
+      });
+    }
   });
 });

@@ -22,8 +22,8 @@ import { ProjectilesAndVFX } from './ProjectilesAndVFX';
 import { getArenaBiomeMeshes } from './arenaGeometryCache';
 import {
   getArenaFloorTexture,
+  getArenaStoneBumpTexture,
   getPowerPointRuneTexture,
-  getStoneBumpTexture,
   getSuddenDeathLavaTexture,
 } from './textures';
 import { soundManager } from '../../audio/sound';
@@ -459,18 +459,27 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   const resolveCombat = useArchonStore((s) => s.resolveCombat);
   const isFactionAi = useArchonStore((s) => s.isFactionAi);
 
-  const { camera, pointer, raycaster } = useThree();
+  const { camera, pointer, raycaster, gl } = useThree();
 
-  const combatRef = useRef<CombatState>(
-    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled, aimMode)
-  );
+  const combatRef = useRef<CombatState | null>(null);
+  if (!combatRef.current) {
+    combatRef.current = createCombatState(
+      combatSetup,
+      arenaMode,
+      undefined,
+      suddenDeathEnabled,
+      aimMode
+    );
+  }
+  const activeCombatRef = combatRef as React.MutableRefObject<CombatState>;
   const attackerMeshRef = useRef<THREE.Group>(null);
   const defenderMeshRef = useRef<THREE.Group>(null);
 
-  // Zero-re-render mutable refs driving fighter weapon swings, walk legs, HP ring & GPU cooldown ring!
+  // Zero-re-render mutable refs driving fighter weapon swings, walk legs, hit flash, HP ring & GPU cooldown ring!
   const attackerAnimRef = useRef<CombatFighterAnimState>({
     attacking: false,
     invulnerable: false,
+    hitFlash: false,
     cooldownRatio: 0,
     hpRatio: combatSetup.attacker.startHp / Math.max(1, combatSetup.attacker.maxHp),
     moveSpeed: 0,
@@ -478,17 +487,18 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   const defenderAnimRef = useRef<CombatFighterAnimState>({
     attacking: false,
     invulnerable: false,
+    hitFlash: false,
     cooldownRatio: 0,
     hpRatio: combatSetup.defender.startHp / Math.max(1, combatSetup.defender.maxHp),
     moveSpeed: 0,
   });
   const prevAttPosRef = useRef<{ x: number; z: number }>({
-    x: combatRef.current.attacker.x,
-    z: combatRef.current.attacker.z,
+    x: activeCombatRef.current.attacker.x,
+    z: activeCombatRef.current.attacker.z,
   });
   const prevDefPosRef = useRef<{ x: number; z: number }>({
-    x: combatRef.current.defender.x,
-    z: combatRef.current.defender.z,
+    x: activeCombatRef.current.defender.x,
+    z: activeCombatRef.current.defender.z,
   });
   const initialRevealStart = useArchonStore.getState().arenaRevealStartedAt;
   const revealStartRef = useRef<number | null>(initialRevealStart);
@@ -510,12 +520,20 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     combatSetup.tileLuminance <= 1 ? 'light' : combatSetup.tileLuminance <= 3 ? 'mid' : 'dark';
 
   const floorTex = useMemo(() => getArenaFloorTexture(biome), [biome]);
-  const stoneBump = useMemo(() => getStoneBumpTexture(), []);
+  const stoneBump = useMemo(() => getArenaStoneBumpTexture(), []);
   const runeTex = useMemo(() => getPowerPointRuneTexture(), []);
   const biomeArchitecture = useMemo(() => getArenaBiomeMeshes(biome), [biome]);
   const moatMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
-  // Keyboard & Mouse Listeners
+  // Clear held keys & mouse fire immediately whenever paused/modal opens
+  useEffect(() => {
+    if (pausedExternal) {
+      keysRef.current.clear();
+      mouseFireRef.current = false;
+    }
+  }, [pausedExternal]);
+
+  // Keyboard & Mouse Listeners (ignore HUD button clicks; clear on window blur)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       keysRef.current.add(e.code);
@@ -527,23 +545,31 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       keysRef.current.delete(e.code);
     };
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 0) mouseFireRef.current = true;
+      if (e.button === 0 && e.target === gl.domElement) {
+        mouseFireRef.current = true;
+      }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) mouseFireRef.current = false;
+    };
+    const onBlur = () => {
+      keysRef.current.clear();
+      mouseFireRef.current = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onBlur);
     };
-  }, []);
+  }, [gl]);
 
   const readHumanInput = (
     faction: Faction,
@@ -586,7 +612,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     }
 
     const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
-    const gp = pollGamepadCombatInput(gpSlot);
+    const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
     if (gp) {
       if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
         moveX = gp.moveX;
@@ -603,7 +629,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   };
 
   useFrame((state, delta) => {
-    const sim = combatRef.current;
+    const sim = activeCombatRef.current;
     const dt = Math.min(delta, 0.05);
     sim.paused = pausedExternal;
     sim.aimMode = aimMode;
@@ -664,7 +690,6 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
     if (sim.shakeIntensity > 0) {
       shakeRef.current = Math.max(shakeRef.current, sim.shakeIntensity);
-      sim.shakeIntensity = Math.max(0, sim.shakeIntensity - delta * 3.5);
     }
 
     // Update 3D fighter transforms & visual animation refs directly at 60 FPS (0 React re-renders!)
@@ -704,13 +729,13 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     }
 
     if (attackerMeshRef.current) {
-      attackerMeshRef.current.position.set(a.x, a.hp <= 0 ? -0.35 : arrivalDropY, a.z);
+      attackerMeshRef.current.position.set(a.x, a.hp <= 0 ? 0.18 : arrivalDropY, a.z);
       attackerMeshRef.current.scale.set(arrivalScale, arrivalScale, arrivalScale);
       attackerMeshRef.current.rotation.y = Math.atan2(a.facingX, a.facingZ);
       attackerMeshRef.current.rotation.x = a.hp <= 0 ? Math.PI / 2 : 0;
     }
     if (defenderMeshRef.current) {
-      defenderMeshRef.current.position.set(d.x, d.hp <= 0 ? -0.35 : arrivalDropY, d.z);
+      defenderMeshRef.current.position.set(d.x, d.hp <= 0 ? 0.18 : arrivalDropY, d.z);
       defenderMeshRef.current.scale.set(arrivalScale, arrivalScale, arrivalScale);
       defenderMeshRef.current.rotation.y = Math.atan2(d.facingX, d.facingZ);
       defenderMeshRef.current.rotation.x = d.hp <= 0 ? Math.PI / 2 : 0;
@@ -721,6 +746,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
     attackerAnimRef.current.attacking = a.attackAnimTimer > 0;
     attackerAnimRef.current.invulnerable = a.invulnerableTimer > 0;
+    attackerAnimRef.current.hitFlash = a.hitFlashTimer > 0;
     attackerAnimRef.current.cooldownRatio = attCd;
     attackerAnimRef.current.hpRatio = Math.max(0, a.hp / Math.max(1, a.maxHp));
     attackerAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
@@ -731,6 +757,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
     defenderAnimRef.current.attacking = d.attackAnimTimer > 0;
     defenderAnimRef.current.invulnerable = d.invulnerableTimer > 0;
+    defenderAnimRef.current.hitFlash = d.hitFlashTimer > 0;
     defenderAnimRef.current.cooldownRatio = defCd;
     defenderAnimRef.current.hpRatio = Math.max(0, d.hp / Math.max(1, d.maxHp));
     defenderAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
@@ -775,7 +802,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   });
 
   const bgColors = { light: '#283652', mid: '#171c26', dark: '#140812' };
-  const sim = combatRef.current;
+  const sim = activeCombatRef.current;
 
   return (
     <group>
@@ -800,10 +827,14 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         color={biome === 'light' ? '#fff4d2' : biome === 'mid' ? '#e2ecf8' : '#ffe0cc'}
         castShadow={graphicsQuality === 'high'}
         shadow-mapSize={graphicsQuality === 'high' ? [1024, 1024] : [512, 512]}
-        shadow-camera-left={-12}
-        shadow-camera-right={12}
-        shadow-camera-top={12}
-        shadow-camera-bottom={-12}
+        shadow-camera-near={4}
+        shadow-camera-far={42}
+        shadow-camera-left={-14.5}
+        shadow-camera-right={14.5}
+        shadow-camera-top={14.5}
+        shadow-camera-bottom={-14.5}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.02}
       />
 
       {graphicsQuality === 'high' && biome === 'dark' && (
@@ -872,7 +903,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       </mesh>
 
       {/* Arena Sudden Death Encroaching Lava Floor Overlay (0 active draws before 30s) */}
-      <SuddenDeathLava3D combatRef={combatRef} />
+      <SuddenDeathLava3D combatRef={activeCombatRef} />
 
       {/* Outer Magma Moat / Sunlit Courtyard */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]}>
@@ -904,10 +935,10 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       {graphicsQuality === 'high' && <ArenaAmbientParticles biome={biome} count={65} />}
 
       {/* Phasing Barriers & Enhanced 3D Arena Traps */}
-      <TrapsAndBarriers combatRef={combatRef} biome={biome} />
+      <TrapsAndBarriers combatRef={activeCombatRef} biome={biome} />
 
       {/* Cached Projectiles, AoE Rings, Slashes & Single-Draw-Call Instanced Sparks */}
-      <ProjectilesAndVFX combatRef={combatRef} />
+      <ProjectilesAndVFX combatRef={activeCombatRef} />
 
       {/* Post-Portal Fighter Landing Light Beams & Touchdown Runes */}
       <ArenaArrivalVFX

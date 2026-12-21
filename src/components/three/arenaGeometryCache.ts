@@ -659,6 +659,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
       emissiveIntensity: 2.8,
       transparent: true,
       opacity: 0.86,
+      depthWrite: false,
       toneMapped: false,
     }),
   };

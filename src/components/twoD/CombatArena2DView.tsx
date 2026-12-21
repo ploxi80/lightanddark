@@ -455,9 +455,17 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
   const isFactionAi = useArchonStore((s) => s.isFactionAi);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const combatRef = useRef<CombatState>(
-    createCombatState(combatSetup, arenaMode, undefined, suddenDeathEnabled, aimMode)
-  );
+  const combatRef = useRef<CombatState | null>(null);
+  if (!combatRef.current) {
+    combatRef.current = createCombatState(
+      combatSetup,
+      arenaMode,
+      undefined,
+      suddenDeathEnabled,
+      aimMode
+    );
+  }
+  const activeCombatRef = combatRef as React.MutableRefObject<CombatState>;
   const pausedRef = useRef(pausedExternal);
   pausedRef.current = pausedExternal;
   const aimModeRef = useRef(aimMode);
@@ -471,6 +479,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     let mouseFire = false;
     let mouseClientX = window.innerWidth / 2;
     let mouseClientY = window.innerHeight / 2;
+    let wasPaused = pausedRef.current;
 
     const onKeyDown = (e: KeyboardEvent) => {
       keys.add(e.code);
@@ -480,7 +489,11 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     };
     const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 0) mouseFire = true;
+      if (e.button === 0 && e.target === canvasRef.current) {
+        mouseClientX = e.clientX;
+        mouseClientY = e.clientY;
+        mouseFire = true;
+      }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) mouseFire = false;
@@ -489,12 +502,54 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       mouseClientX = e.clientX;
       mouseClientY = e.clientY;
     };
+    const onBlur = () => {
+      keys.clear();
+      mouseFire = false;
+    };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('blur', onBlur);
+
+    // Pre-baked 64x64 radial glow sprites eliminate ~35 per-frame CanvasGradient allocations!
+    const makeGlowStamp = (stops: Array<[number, string]>): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const gctx = c.getContext('2d');
+      if (gctx) {
+        const g = gctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+        for (const [offset, col] of stops) g.addColorStop(offset, col);
+        gctx.fillStyle = g;
+        gctx.fillRect(0, 0, 64, 64);
+      }
+      return c;
+    };
+    const brazierStamp = makeGlowStamp([
+      [0, '#ffffff'],
+      [
+        0.32,
+        biome === 'light'
+          ? 'rgba(254, 240, 138, 0.72)'
+          : biome === 'mid'
+          ? 'rgba(56, 189, 248, 0.65)'
+          : 'rgba(255, 85, 0, 0.85)',
+      ],
+      [1, 'rgba(0,0,0,0)'],
+    ]);
+    const yellowMagmaStamp = makeGlowStamp([
+      [0, 'rgba(254, 240, 138, 0.78)'],
+      [0.6, 'rgba(220, 38, 38, 0.25)'],
+      [1, 'rgba(185, 28, 28, 0)'],
+    ]);
+    const orangeMagmaStamp = makeGlowStamp([
+      [0, 'rgba(249, 115, 22, 0.65)'],
+      [0.6, 'rgba(220, 38, 38, 0.25)'],
+      [1, 'rgba(185, 28, 28, 0)'],
+    ]);
 
     let cachedBackdrop: HTMLCanvasElement | null = null;
     let cachedBackdropSize = 0;
@@ -551,7 +606,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       }
 
       const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
-      const gp = pollGamepadCombatInput(gpSlot);
+      const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
       if (gp) {
         if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
           moveX = gp.moveX;
@@ -572,8 +627,13 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       lastNow = now;
       const tSec = now / 1000;
 
-      const sim = combatRef.current;
+      const sim = activeCombatRef.current;
       sim.paused = pausedRef.current;
+      if (sim.paused && !wasPaused) {
+        keys.clear();
+        mouseFire = false;
+      }
+      wasPaused = sim.paused;
       sim.aimMode = aimModeRef.current;
 
       const canvas = canvasRef.current;
@@ -620,7 +680,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 
           if (sim.shakeIntensity > 0) {
             shake = Math.max(shake, sim.shakeIntensity);
-            sim.shakeIntensity = 0;
           }
 
           if (events.length > 0) {
@@ -722,13 +781,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
         // 1. Static Biome Backdrop (Walls, Buttresses, North Archway, Flagstone Floor)
         ctx.drawImage(cachedBackdrop, 0, 0);
 
-        // 2. Flickering Brazier Halos on Perimeter Towers
-        const brazierGlow =
-          biome === 'light'
-            ? 'rgba(254, 240, 138, 0.72)'
-            : biome === 'mid'
-            ? 'rgba(56, 189, 248, 0.65)'
-            : 'rgba(255, 85, 0, 0.85)';
+        // 2. Flickering Brazier Halos on Perimeter Towers (pre-baked radial stamp: 0 CanvasGradient allocs!)
         const towers: Array<[number, number]> = [
           [-9.75, -9.75],
           [9.75, -9.75],
@@ -743,14 +796,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           const py = toY(tz);
           const pulse = 1 + Math.sin(tSec * 6.5 + i * 1.4) * 0.14;
           const gr = 0.78 * scale * pulse;
-          const grad = ctx.createRadialGradient(px, py, 0, px, py, gr);
-          grad.addColorStop(0, '#ffffff');
-          grad.addColorStop(0.32, brazierGlow);
-          grad.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(px, py, gr, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.drawImage(brazierStamp, px - gr, py - gr, gr * 2, gr * 2);
         });
 
         // 2.5. Arena Sudden Death Encroaching Lava Floor (starts at 30s, covers 100% by 60s)
@@ -790,7 +836,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.fillStyle = lavaBase;
           ctx.fillRect(floorLeft, floorTop, floorPx, floorPx);
 
-          // Animated glowing orange-yellow magma bubbles & veins across the lava floor
+          // Animated glowing orange-yellow magma bubbles & veins (stamped via pre-baked offscreen sprites!)
           const bubbleCount = 26;
           for (let i = 0; i < bubbleCount; i++) {
             const angle = i * 2.39996 + tSec * 0.12 * (i % 2 === 0 ? 1 : -1);
@@ -798,14 +844,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             const bx = cx + Math.cos(angle) * (ARENA_HALF_SIZE * 1.15 * normR) * scale;
             const by = cy + Math.sin(angle) * (ARENA_HALF_SIZE * 1.15 * normR) * scale;
             const br = (0.75 + 0.55 * Math.sin(tSec * 2.8 + i * 1.7)) * scale;
-            const bg = ctx.createRadialGradient(bx, by, br * 0.08, bx, by, br);
-            bg.addColorStop(0, i % 3 === 0 ? 'rgba(254, 240, 138, 0.78)' : 'rgba(249, 115, 22, 0.65)');
-            bg.addColorStop(0.6, 'rgba(220, 38, 38, 0.25)');
-            bg.addColorStop(1, 'rgba(185, 28, 28, 0)');
-            ctx.fillStyle = bg;
-            ctx.beginPath();
-            ctx.arc(bx, by, br, 0, Math.PI * 2);
-            ctx.fill();
+            const stamp = i % 3 === 0 ? yellowMagmaStamp : orangeMagmaStamp;
+            ctx.drawImage(stamp, bx - br, by - br, br * 2, br * 2);
           }
 
           ctx.restore();
@@ -1092,12 +1132,33 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.restore();
         }
 
-        // 8. Fighters (Attacker & Defender) + Post-Portal Arrival Light Beams & Landing Rings
+        // 8. Fighters (Attacker & Defender) + Post-Portal Arrival Light Beams, HP Ring & Defeated KO Token
         for (const f of [sim.attacker, sim.defender]) {
-          if (f.hp <= 0) continue;
           const fx = toX(f.x);
           const fy = toY(f.z);
           const fr = f.radius * scale * 1.06;
+
+          if (f.hp <= 0) {
+            // Keep defeated unit visibly downed/faded during the 1.5s victory banner window (3D parity!)
+            ctx.save();
+            ctx.globalAlpha = 0.36;
+            ctx.translate(fx, fy);
+            ctx.rotate(0.45);
+            drawUnitToken2D(ctx, f.effectiveUnitId, f.side, 0, 0, fr * 0.92, {
+              defeated: true,
+              timeSec: tSec,
+            });
+            ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+            ctx.lineWidth = Math.max(2, scale * 0.09);
+            ctx.beginPath();
+            ctx.moveTo(-fr * 0.55, -fr * 0.55);
+            ctx.lineTo(fr * 0.55, fr * 0.55);
+            ctx.moveTo(fr * 0.55, -fr * 0.55);
+            ctx.lineTo(-fr * 0.55, fr * 0.55);
+            ctx.stroke();
+            ctx.restore();
+            continue;
+          }
 
           let drawY = fy;
           let drawR = fr;
@@ -1163,6 +1224,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             hitFlash: f.hitFlashTimer > 0,
             invulnerable: f.invulnerableTimer > 0,
             mimicShimmer: f.isShapeshifter,
+            hpRatio: Math.max(0, f.hp / Math.max(1, f.maxHp)),
             cooldownRatio: Math.max(0, Math.min(1, f.cooldown / f.cooldownDuration)),
             timeSec: tSec,
           });
@@ -1200,6 +1262,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
       window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('blur', onBlur);
     };
   }, [
     arenaMode,

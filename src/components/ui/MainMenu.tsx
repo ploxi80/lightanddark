@@ -48,8 +48,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const aimLabel = aimMode === 'eight_way' ? '8-Wege-Schuss' : '360° Zielen';
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto">
-      <div className="relative panel-glass w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl border-amber-400/35">
+    <div className="fixed inset-0 z-30 flex items-start justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto custom-scroll">
+      <div className="relative my-auto panel-glass w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl border-amber-400/35">
         {/* Top-Right Quick Controls: Install PWA + Fullscreen + Audio/Gamepad Settings Gear */}
         <div className="absolute top-5 right-5 flex items-center gap-2">
           <InstallAppButton />

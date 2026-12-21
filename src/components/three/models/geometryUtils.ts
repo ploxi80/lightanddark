@@ -93,8 +93,9 @@ export function getTaperedTubeGeo(
         const b = (i + 1) * rowLen + j;
         const c = (i + 1) * rowLen + (j + 1);
         const d = i * rowLen + (j + 1);
-        indices.push(a, b, d);
-        indices.push(b, c, d);
+        // Right-handed Frenet basis (T x N = B): (a, d, b) & (b, d, c) yield outward normals (+N/+B)
+        indices.push(a, d, b);
+        indices.push(b, d, c);
       }
     }
 

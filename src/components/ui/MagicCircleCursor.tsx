@@ -43,7 +43,19 @@ const THEME_PALETTE: Record<
   },
 };
 
-const INTERACTIVE_SELECTOR = 'button:not(:disabled), a[href], [role="button"]';
+const INTERACTIVE_SELECTOR =
+  'button:not(:disabled), a[href], input:not(:disabled), [role="button"]';
+
+function findTopmostVisibleScrollContainer(): HTMLElement | null {
+  const nodes = document.querySelectorAll('.custom-scroll');
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const el = nodes[i] as HTMLElement;
+    if (el.offsetParent !== null && el.scrollHeight > el.clientHeight) {
+      return el;
+    }
+  }
+  return null;
+}
 
 export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedGamepads }) => {
   const phase = useArchonStore((s) => s.phase);
@@ -141,7 +153,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
       }
     };
 
-    if (phase === 'combat' || phase === 'transition') {
+    if (phase === 'combat' || phase === 'transition' || connectedGamepads.length === 0) {
       virtualCursorRuntime.active = false;
       virtualCursorRuntime.overCanvas = false;
       virtualCursorRuntime.hoveredBoardTile = null;
@@ -294,19 +306,22 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
         resetVirtualCursorCamera();
         if (frame.camOrbitY !== 0) {
           const scrollTarget =
-            hoveredScrollable ??
-            (modalOpen ? (document.querySelector('.custom-scroll') as HTMLElement | null) : null);
+            hoveredScrollable ?? (modalOpen ? findTopmostVisibleScrollContainer() : null);
           if (scrollTarget) {
             scrollTarget.scrollTop += frame.camOrbitY * 540 * dt;
           }
         }
       }
 
-      // 4. Confirm (A / Cross) -> Click UI element OR select 3D board tile
+      // 4. Confirm (A / Cross) -> Focus/Click UI element OR select 3D board tile
       if (frame.confirmPressed) {
         setClickPulseId((id) => id + 1);
         if (!isCanvas && lastHoveredElRef.current) {
-          lastHoveredElRef.current.click();
+          const el = lastHoveredElRef.current;
+          if (el.tagName === 'INPUT') {
+            el.focus();
+          }
+          el.click();
         } else if (
           isCanvas &&
           virtualCursorRuntime.hoveredBoardTile &&
@@ -345,6 +360,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
         frame.spellsPressed &&
         st.phase === 'board' &&
         !st.rulesOpen &&
+        !st.gameOptionsOpen &&
         !st.settingsOpen &&
         !st.privacyOpen &&
         st.isHumanTurn()
@@ -365,7 +381,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
       resetVirtualCursorCamera();
       clearHoveredUi();
     };
-  }, [phase]);
+  }, [phase, connectedGamepads.length]);
 
   if (!visible || phase === 'combat' || phase === 'transition') {
     return null;

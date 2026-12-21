@@ -11,6 +11,7 @@ export const DEFAULT_SOUND_VOLUME = 0.8;
 class SoundManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sharedNoiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private volume = DEFAULT_SOUND_VOLUME;
 
@@ -24,19 +25,16 @@ class SoundManager {
     this.syncMasterGain();
   }
 
-  private syncMasterGain(): void {
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime);
-    }
-  }
-
-  private getContext(): AudioContext | null {
-    if (this.muted || this.volume <= 0.001 || typeof window === 'undefined') return null;
+  /**
+   * Called inside the Splash Screen user gesture so Web Audio is unlocked before any timer-driven SFX.
+   */
+  unlock(): void {
+    if (typeof window === 'undefined') return;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return null;
+      if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : this.volume;
@@ -45,7 +43,45 @@ class SoundManager {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
-    return this.ctx;
+  }
+
+  private syncMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      const target = this.muted ? 0 : this.volume;
+      if (typeof this.masterGain.gain.setTargetAtTime === 'function') {
+        this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
+      } else {
+        this.masterGain.gain.setValueAtTime(target, this.ctx.currentTime);
+      }
+    }
+  }
+
+  private getContext(): AudioContext | null {
+    if (this.muted || this.volume <= 0.001 || typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      this.unlock();
+      if (!this.ctx) return null;
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+      // Never queue tones at frozen currentTime === 0 while suspended (prevents loud clipped bursts on click!)
+      return null;
+    }
+    return this.ctx.state === 'running' ? this.ctx : null;
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.sharedNoiseBuffer && this.sharedNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.sharedNoiseBuffer;
+    }
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * 1.0));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.sharedNoiseBuffer = buffer;
+    return buffer;
   }
 
   private playTone(
@@ -84,15 +120,9 @@ class SoundManager {
     if (!ctx) return;
 
     const now = ctx.currentTime + delay;
-    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-
     const src = ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = this.getNoiseBuffer(ctx);
+    src.loop = duration > 1.0;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -105,7 +135,7 @@ class SoundManager {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain ?? ctx.destination);
-    src.start(now);
+    src.start(now, Math.random() * 0.5, duration);
   }
 
   /**
@@ -196,15 +226,9 @@ class SoundManager {
     if (!ctx) return;
 
     const now = ctx.currentTime + delay;
-    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
-    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-
     const src = ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = this.getNoiseBuffer(ctx);
+    src.loop = duration > 1.0;
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -220,7 +244,7 @@ class SoundManager {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain ?? ctx.destination);
-    src.start(now);
+    src.start(now, Math.random() * 0.5, duration);
   }
 
   private playMetallicPartial(

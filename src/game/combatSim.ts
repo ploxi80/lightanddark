@@ -486,15 +486,17 @@ export function generateArenaObstacles(
     const [crysC, crysD] = placeSymmetricPair(0.65, true, [-5.2, 5.2]);
 
     const lavaPeriod = 6.8 + rand() * 1.0;
-    const lavaT0 = rand() * (lavaPeriod * 0.5);
+    const lavaT0 = rand() * (lavaPeriod * 0.24);
+    const lavaT1 = lavaT0 + lavaPeriod * 0.26;
     const spikePeriod = 6.0 + rand() * 1.0;
-    const spikeT0 = rand() * (spikePeriod * 0.5);
+    const spikeT0 = rand() * (spikePeriod * 0.24);
+    const spikeT1 = spikeT0 + spikePeriod * 0.26;
 
     traps = [
       { id: 1, kind: 'lava', x: lavaPair[0][0], z: lavaPair[0][1], radius: 1.25, timer: lavaT0, period: lavaPeriod, state: 'idle' },
-      { id: 2, kind: 'lava', x: lavaPair[1][0], z: lavaPair[1][1], radius: 1.25, timer: (lavaT0 + lavaPeriod * 0.5) % lavaPeriod, period: lavaPeriod, state: 'idle' },
+      { id: 2, kind: 'lava', x: lavaPair[1][0], z: lavaPair[1][1], radius: 1.25, timer: lavaT1, period: lavaPeriod, state: 'idle' },
       { id: 3, kind: 'spikes', x: spikePair[0][0], z: spikePair[0][1], radius: 1.15, timer: spikeT0, period: spikePeriod, state: 'idle' },
-      { id: 4, kind: 'spikes', x: spikePair[1][0], z: spikePair[1][1], radius: 1.15, timer: (spikeT0 + spikePeriod * 0.5) % spikePeriod, period: spikePeriod, state: 'idle' },
+      { id: 4, kind: 'spikes', x: spikePair[1][0], z: spikePair[1][1], radius: 1.15, timer: spikeT1, period: spikePeriod, state: 'idle' },
       { id: 5, kind: 'water', x: waterPair[0][0], z: waterPair[0][1], radius: 1.65, timer: 0, period: 1, state: 'active' },
       { id: 6, kind: 'water', x: waterPair[1][0], z: waterPair[1][1], radius: 1.65, timer: 0, period: 1, state: 'active' },
     ];
@@ -597,7 +599,8 @@ function applyDamage(
   state: CombatState,
   target: FighterState,
   amount: number,
-  sparkColor: string
+  sparkColor: string,
+  hitstopSec = 0.045
 ): void {
   if (target.invulnerableTimer > 0) {
     // Phoenix is invulnerable during Fiery Explosion!
@@ -606,7 +609,9 @@ function applyDamage(
   }
   target.hp = Math.max(0, Number((target.hp - amount).toFixed(2)));
   target.hitFlashTimer = 0.16;
-  state.hitstopTimer = Math.max(state.hitstopTimer, 0.045);
+  if (hitstopSec > 0) {
+    state.hitstopTimer = Math.max(state.hitstopTimer, hitstopSec);
+  }
   state.shakeIntensity = Math.min(1.0, state.shakeIntensity + Math.min(0.65, amount * 0.075));
   spawnSparks(state, target.x, target.z, sparkColor, 12, 5.2);
   state.events.push({
@@ -626,7 +631,7 @@ function performAttack(
 ): void {
   if (fighter.cooldown > 0) return;
 
-  // Determine firing direction (explicit aim > current facing), optionally quantized to classic 8-way
+  // Determine firing direction (explicit aim > current facing), always strictly normalized
   let dirX = fighter.facingX;
   let dirZ = fighter.facingZ;
   if (input.aimX !== undefined && input.aimZ !== undefined) {
@@ -635,6 +640,14 @@ function performAttack(
       dirX = input.aimX / len;
       dirZ = input.aimZ / len;
     }
+  }
+  const dirLen = Math.hypot(dirX, dirZ);
+  if (dirLen > 1e-6) {
+    dirX /= dirLen;
+    dirZ /= dirLen;
+  } else {
+    dirX = fighter.originalFaction === 'light' ? 1 : -1;
+    dirZ = 0;
   }
   if (state.aimMode === 'eight_way') {
     const snapped = snapDirectionTo8Way(dirX, dirZ);
@@ -659,7 +672,12 @@ function performAttack(
       z: fighter.z + dirZ * 0.78,
       vx: dirX * fighter.shotSpeed,
       vz: dirZ * fighter.shotSpeed,
-      radius: def.weaponName === 'Boulder' || def.weaponName === 'Fiery Breath' ? 0.36 : 0.25,
+      radius:
+        def.weaponName === 'Boulder' ||
+        def.weaponName === 'Fiery Breath' ||
+        def.weaponName === 'Quake Stone'
+          ? 0.36
+          : 0.25,
       damage: fighter.damage,
       color: fighter.projectileColor,
       life: 2.2,
@@ -730,7 +748,7 @@ function performAttack(
       duration,
       minDamage: fighter.minDamage,
       maxDamage: fighter.damage,
-      tickTimer: 0,
+      tickTimer: 0.08,
       color: '#ff6b1a',
     });
     return;
@@ -753,7 +771,7 @@ function performAttack(
       duration,
       minDamage: fighter.minDamage,
       maxDamage: fighter.damage,
-      tickTimer: 0,
+      tickTimer: 0.08,
       color: '#f43f5e',
     });
   }
@@ -823,6 +841,7 @@ function stepFixed(
   }
 
   state.elapsed += dt;
+  state.shakeIntensity = Math.max(0, state.shakeIntensity - dt * 3.2);
 
   // 0. Update Arena Sudden Death encroaching lava (starts at 30s, covers 100% by 60s)
   if (state.suddenDeathEnabled && state.elapsed >= SUDDEN_DEATH_START_SEC) {
@@ -920,8 +939,8 @@ function stepFixed(
     }
 
     if (mLen > 0.08) {
-      const fx = mx / Math.max(1, mLen);
-      const fz = mz / Math.max(1, mLen);
+      const fx = inp.moveX / mLen;
+      const fz = inp.moveZ / mLen;
       if (state.aimMode === 'eight_way') {
         const snapped = snapDirectionTo8Way(fx, fz);
         f.facingX = snapped.x;
@@ -1007,7 +1026,7 @@ function stepFixed(
     }
   }
 
-  // Fighter-fighter soft separation
+  // Fighter-fighter soft separation followed by final obstacle + wall clamping
   {
     const dx = state.defender.x - state.attacker.x;
     const dz = state.defender.z - state.attacker.z;
@@ -1021,6 +1040,22 @@ function stepFixed(
       state.attacker.z -= nz * push;
       state.defender.x += nx * push;
       state.defender.z += nz * push;
+    }
+
+    for (const f of [state.attacker, state.defender]) {
+      for (const b of state.barriers) {
+        if (b.state === 'solid') {
+          resolveCircleObstacle(f, b.x, b.z, b.radius);
+        }
+      }
+      for (const c of state.crystals) {
+        if (!c.destroyed) {
+          resolveCircleObstacle(f, c.x, c.z, c.radius);
+        }
+      }
+      const bound = ARENA_HALF_SIZE - f.radius;
+      f.x = Math.max(-bound, Math.min(bound, f.x));
+      f.z = Math.max(-bound, Math.min(bound, f.z));
     }
   }
 
@@ -1092,15 +1127,15 @@ function stepFixed(
     ring.radius = 0.8 + (ring.maxRadius - 0.8) * Math.sin(progress * Math.PI * 0.85);
 
     if (ring.tickTimer <= 0) {
-      ring.tickTimer = 0.16;
+      ring.tickTimer += 0.18;
       const dist = Math.hypot(target.x - ring.x, target.z - ring.z);
       if (dist <= ring.radius + target.radius) {
-        // Closer to center deals more damage (scaled smoothly between minDamage and maxDamage across ~4 ticks)
+        // Closer to center deals more damage (scaled smoothly between minDamage and maxDamage across 4 ticks)
         const proximity = Math.max(0, 1 - dist / (ring.maxRadius + 0.5));
         const tickDmg = Number(
-          ((ring.minDamage + (ring.maxDamage - ring.minDamage) * proximity) * 0.34).toFixed(2)
+          ((ring.minDamage + (ring.maxDamage - ring.minDamage) * proximity) * 0.25).toFixed(2)
         );
-        applyDamage(state, target, Math.max(0.5, tickDmg), ring.color);
+        applyDamage(state, target, Math.max(0.5, tickDmg), ring.color, 0.014);
       }
 
       // AoE can also chip nearby crystals
@@ -1149,8 +1184,8 @@ function stepFixed(
       attDead && defDead ? 'double_ko' : defDead ? 'attacker' : 'defender';
     const outcome: CombatOutcome = {
       winner,
-      attackerRemainingHp: Math.max(0, Number(state.attacker.hp.toFixed(1))),
-      defenderRemainingHp: Math.max(0, Number(state.defender.hp.toFixed(1))),
+      attackerRemainingHp: attDead ? 0 : Math.max(0.1, Number(state.attacker.hp.toFixed(1))),
+      defenderRemainingHp: defDead ? 0 : Math.max(0.1, Number(state.defender.hp.toFixed(1))),
       durationSec: Number(state.elapsed.toFixed(1)),
     };
     state.finished = true;
@@ -1168,7 +1203,7 @@ export function stepCombatSimulation(
   defenderInput: CombatControlInput,
   rawDt: number
 ): CombatEvent[] {
-  const clampedDt = Math.min(Math.max(0, rawDt), 0.05);
+  const clampedDt = Number.isFinite(rawDt) ? Math.min(Math.max(0, rawDt), 0.05) : 0;
   state.accumulator += clampedDt;
 
   let steps = 0;

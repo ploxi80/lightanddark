@@ -332,7 +332,6 @@ export const TurnBannerOverlay: React.FC = () => {
       return;
     }
 
-    lastTriggeredSeqRef.current = turnBannerSeq;
     clearTimers();
 
     const currentState = useArchonStore.getState();
@@ -345,6 +344,8 @@ export const TurnBannerOverlay: React.FC = () => {
         return;
       }
 
+      // Mark triggered only when the banner actually activates (StrictMode safe!)
+      lastTriggeredSeqRef.current = turnBannerSeq;
       const faction = latest.currentTurn;
       soundManager.playTurnChange(faction);
 

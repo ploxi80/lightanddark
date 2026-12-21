@@ -7,6 +7,8 @@ export interface UnitTokenDrawOptions {
   invulnerable?: boolean;
   mimicShimmer?: boolean;
   cooldownRatio?: number; // 0 = ready, 1 = full cooldown
+  hpRatio?: number; // 0..1 live combat HP ring around fighter
+  defeated?: boolean;
   selected?: boolean;
   imprisoned?: boolean;
   timeSec?: number;
@@ -705,8 +707,25 @@ export function drawUnitToken2D(
     ctx.stroke();
   }
 
+  // Combat Arena HP progress outer ring (matches 3D Arena HP ring parity!)
+  if (opts.hpRatio !== undefined && !opts.defeated) {
+    const clampedHp = Math.max(0, Math.min(1, opts.hpRatio));
+    const hpRingR = r * 1.32;
+    ctx.lineWidth = Math.max(2.5, r * 0.11);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.7)';
+    ctx.beginPath();
+    ctx.arc(0, 0, hpRingR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle =
+      clampedHp > 0.6 ? '#22c55e' : clampedHp > 0.3 ? '#f59e0b' : '#ef4444';
+    ctx.beginPath();
+    ctx.arc(0, 0, hpRingR, -Math.PI / 2, -Math.PI / 2 + clampedHp * Math.PI * 2);
+    ctx.stroke();
+  }
+
   // Combat Arena cooldown progress ring around the medallion
-  if (opts.cooldownRatio !== undefined) {
+  if (opts.cooldownRatio !== undefined && !opts.defeated) {
     const ready = opts.cooldownRatio <= 0.02;
     const ringR = r * 1.18;
     ctx.lineWidth = Math.max(2.5, r * 0.12);

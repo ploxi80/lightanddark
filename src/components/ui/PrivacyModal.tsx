@@ -8,8 +8,17 @@ export const PrivacyModal: React.FC = () => {
   if (!privacyOpen) return null;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-[80] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="panel-glass w-full max-w-2xl max-h-[85vh] rounded-3xl p-6 flex flex-col border-amber-400/40 shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Datenschutzerklärung"
+      onClick={() => setPrivacyOpen(false)}
+      className="pointer-events-auto fixed inset-0 z-[80] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="panel-glass w-full max-w-2xl max-h-[85vh] rounded-3xl p-6 flex flex-col border-amber-400/40 shadow-2xl"
+      >
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-amber-200">
@@ -96,6 +105,7 @@ export const PrivacyModal: React.FC = () => {
             <ul className="list-disc pl-5 mt-1.5 space-y-1">
               <li>Gamepad-Zeiger-Einstellungen (Deadzone &amp; Empfindlichkeit)</li>
               <li>Audio-Einstellungen (Musik- und Sound-Lautstärke)</li>
+              <li>Darstellungs- &amp; Arena-Optionen (3D/2D-Modus, Sudden Death &amp; Zielmodus)</li>
             </ul>
             <p className="mt-1.5">
               Diese Werte verlassen dein Endgerät nicht, werden nicht an Dritte übertragen und

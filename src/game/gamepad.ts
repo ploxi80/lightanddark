@@ -64,12 +64,6 @@ const BOARD_CAM_DEADZONE = 0.18;
 const WAKE_STICK_THRESHOLD = 0.14;
 const TRIGGER_DEADZONE = 0.08;
 
-function applyDeadzone(val: number): number {
-  if (Math.abs(val) < COMBAT_STICK_DEADZONE) return 0;
-  const sign = Math.sign(val);
-  return sign * ((Math.abs(val) - COMBAT_STICK_DEADZONE) / (1 - COMBAT_STICK_DEADZONE));
-}
-
 /**
  * Applies a smooth radial deadzone and optional response curve exponent to a 2D analog stick.
  */
@@ -105,6 +99,22 @@ export function getActiveGamepads(): Gamepad[] {
 }
 
 /**
+ * Looks up a connected gamepad strictly by its physical slot index (0 = GP1, 1 = GP2)
+ * so disconnecting GP1 NEVER causes GP2 to hijack Player 1.
+ */
+export function getGamepadBySlot(slot: 0 | 1): Gamepad | null {
+  if (typeof navigator === 'undefined' || !navigator.getGamepads) return null;
+  const raw = navigator.getGamepads();
+  const direct = raw[slot];
+  if (direct && direct.connected) return direct;
+  for (let i = 0; i < raw.length; i++) {
+    const gp = raw[i];
+    if (gp && gp.connected && gp.index === slot) return gp;
+  }
+  return null;
+}
+
+/**
  * Determines which gamepad slot (0 = GP1, 1 = GP2, or null) controls the virtual magic-circle
  * cursor for the current phase, game mode, and active turn.
  *
@@ -120,10 +130,15 @@ export function resolveActiveGamepadSlot(
   if (phase === 'combat' || phase === 'transition') return null;
   if (phase === 'menu' || phase === 'gameover') return 0;
 
+  if (rulesOpen) {
+    if (gameMode === '2p_local' && currentTurn === 'dark' && getGamepadBySlot(1)) {
+      return 1;
+    }
+    return 0;
+  }
   if (gameMode === '2p_local') {
     return currentTurn === 'dark' ? 1 : 0;
   }
-  if (rulesOpen) return 0;
   if (gameMode === 'ai_vs_ai') return 0;
   if (gameMode === '1p_light') {
     return currentTurn === 'light' ? 0 : null;
@@ -133,19 +148,30 @@ export function resolveActiveGamepadSlot(
 }
 
 /**
- * Pure helper extracting twin-stick combat input from a Gamepad snapshot.
+ * Pure helper extracting twin-stick combat input from a Gamepad snapshot using smooth
+ * radial deadzones (no cardinal axis snapping and no double right-stick deadzone).
  */
-export function readGamepadCombatInput(gp: Gamepad | null | undefined): CombatControlInput | null {
+export function readGamepadCombatInput(
+  gp: Gamepad | null | undefined,
+  deadzone = COMBAT_STICK_DEADZONE
+): CombatControlInput | null {
   if (!gp) return null;
 
-  let moveX = applyDeadzone(gp.axes[0] ?? 0);
-  let moveZ = applyDeadzone(gp.axes[1] ?? 0);
+  const left = applyRadialDeadzone(gp.axes[0] ?? 0, gp.axes[1] ?? 0, deadzone, 1);
+  let moveX = left.x;
+  let moveZ = left.y;
 
-  // D-Pad overrides / combines cleanly
-  if (gp.buttons[14]?.pressed) moveX = -1;
-  if (gp.buttons[15]?.pressed) moveX = 1;
-  if (gp.buttons[12]?.pressed) moveZ = -1;
-  if (gp.buttons[13]?.pressed) moveZ = 1;
+  // D-Pad additive cancellation (Left+Right -> 0, Up+Down -> 0)
+  let dpadX = 0;
+  let dpadZ = 0;
+  if (gp.buttons[14]?.pressed) dpadX -= 1;
+  if (gp.buttons[15]?.pressed) dpadX += 1;
+  if (gp.buttons[12]?.pressed) dpadZ -= 1;
+  if (gp.buttons[13]?.pressed) dpadZ += 1;
+  if (dpadX !== 0 || dpadZ !== 0) {
+    moveX = dpadX;
+    moveZ = dpadZ;
+  }
 
   const len = Math.hypot(moveX, moveZ);
   if (len > 1) {
@@ -153,10 +179,9 @@ export function readGamepadCombatInput(gp: Gamepad | null | undefined): CombatCo
     moveZ /= len;
   }
 
-  // Right Stick twin-stick aiming
-  const rawAimX = applyDeadzone(gp.axes[2] ?? 0);
-  const rawAimZ = applyDeadzone(gp.axes[3] ?? 0);
-  const hasAim = Math.hypot(rawAimX, rawAimZ) > 0.15;
+  // Right Stick twin-stick aiming with smooth radial deadzone (no redundant second threshold!)
+  const aim = applyRadialDeadzone(gp.axes[2] ?? 0, gp.axes[3] ?? 0, deadzone, 1);
+  const hasAim = Math.hypot(aim.x, aim.y) > 0.01;
 
   const fire = Boolean(
     gp.buttons[0]?.pressed ||
@@ -168,8 +193,8 @@ export function readGamepadCombatInput(gp: Gamepad | null | undefined): CombatCo
   return {
     moveX,
     moveZ,
-    aimX: hasAim ? rawAimX : undefined,
-    aimZ: hasAim ? rawAimZ : undefined,
+    aimX: hasAim ? aim.x : undefined,
+    aimZ: hasAim ? aim.y : undefined,
     fire,
   };
 }
@@ -181,9 +206,11 @@ export function readGamepadCombatInput(gp: Gamepad | null | undefined): CombatCo
  * - Right Stick (axes 2/3) for optional twin-stick aiming
  * - A (0), X (2), RB (5), RT (7) for firing/attacking
  */
-export function pollGamepadCombatInput(slot: 0 | 1): CombatControlInput | null {
-  const pads = getActiveGamepads();
-  return readGamepadCombatInput(pads[slot]);
+export function pollGamepadCombatInput(
+  slot: 0 | 1,
+  deadzone = COMBAT_STICK_DEADZONE
+): CombatControlInput | null {
+  return readGamepadCombatInput(getGamepadBySlot(slot), deadzone);
 }
 
 const EMPTY_BOARD_FRAME: BoardGamepadFrame = {
@@ -223,8 +250,7 @@ export class BoardGamepadController {
       this.reset();
       return EMPTY_BOARD_FRAME;
     }
-    const pads = getActiveGamepads();
-    return this.pollFromGamepad(pads[slot] ?? null, slot, cursorDeadzone);
+    return this.pollFromGamepad(getGamepadBySlot(slot), slot, cursorDeadzone);
   }
 
   pollFromGamepad(
@@ -332,17 +358,28 @@ export class BoardGamepadController {
   }
 }
 
+function readConnectedIndices(): number[] {
+  return getActiveGamepads()
+    .map((gp, i) => (typeof gp.index === 'number' ? gp.index : i))
+    .sort((a, b) => a - b);
+}
+
 /**
- * React hook reporting indices of currently connected gamepads (e.g., [0] or [0, 1]).
+ * React hook reporting physical slot indices of currently connected gamepads (e.g., [0] or [0, 1]),
+ * avoiding unnecessary React re-renders when connected slots haven't changed.
  */
 export function useConnectedGamepads(): number[] {
-  const [indices, setIndices] = useState<number[]>(() =>
-    getActiveGamepads().map((_, i) => i)
-  );
+  const [indices, setIndices] = useState<number[]>(() => readConnectedIndices());
 
   useEffect(() => {
     const refresh = () => {
-      setIndices(getActiveGamepads().map((_, i) => i));
+      const next = readConnectedIndices();
+      setIndices((prev) => {
+        if (prev.length === next.length && prev.every((v, idx) => v === next[idx])) {
+          return prev;
+        }
+        return next;
+      });
     };
 
     window.addEventListener('gamepadconnected', refresh);

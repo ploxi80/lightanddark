@@ -204,6 +204,7 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
           }
         }
         prismMeshRef.current.instanceMatrix.needsUpdate = true;
+        prismMeshRef.current.computeBoundingSphere();
       }
     }, [lightTiles, darkTiles, shiftTiles, powerPoints]);
 

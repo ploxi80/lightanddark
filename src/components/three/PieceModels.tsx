@@ -16,6 +16,7 @@ import {
 export interface CombatFighterAnimState {
   attacking: boolean;
   invulnerable: boolean;
+  hitFlash: boolean;
   cooldownRatio: number; // 0 (ready) .. 1 (cooling)
   hpRatio: number; // 0 .. 1 live combat HP
   moveSpeed: number; // 0 .. 1.5 normalized ground movement speed
@@ -32,6 +33,7 @@ export interface PieceFigureProps {
   mimicShimmer?: boolean;
   showPedestal?: boolean;
   scale?: number;
+  animSeed?: number;
   cooldownRatio?: number; // 0 (ready) .. 1 (cooling)
   /** Optional mutable ref for zero-re-render combat animations (wings, weapon, invuln, cooldown). */
   combatAnimRef?: React.MutableRefObject<CombatFighterAnimState>;
@@ -58,6 +60,9 @@ const LIGHT_CD_READY = new THREE.Color('#fde047');
 const DARK_CD_READY = new THREE.Color('#f43f5e');
 const ELEM_CD_READY = new THREE.Color('#38bdf8');
 const CD_COOLING = new THREE.Color('#94a3b8');
+const HP_GREEN = new THREE.Color('#22c55e');
+const HP_AMBER = new THREE.Color('#f59e0b');
+const HP_RED = new THREE.Color('#ef4444');
 
 /**
  * High-performance tabletop-miniature piece using centrally cached merged prototypes
@@ -75,6 +80,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
     mimicShimmer = false,
     showPedestal = true,
     scale = 1,
+    animSeed = 0,
     cooldownRatio,
     combatAnimRef,
   }) => {
@@ -93,6 +99,8 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
     const outerSpinRef = useRef<THREE.Group>(null);
     const cageRef = useRef<THREE.Mesh>(null);
     const invulnMeshRef = useRef<THREE.Mesh>(null);
+    const hitFlashMeshRef = useRef<THREE.Mesh>(null);
+    const cdMeshRef = useRef<THREE.Mesh>(null);
     const arenaHpGroupRef = useRef<THREE.Group>(null);
     const walkPhaseRef = useRef<number>(0);
 
@@ -140,12 +148,25 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
       });
     }, [selected, side]);
 
+    const hitFlashMat = useMemo(() => {
+      if (!combatAnimRef) return null;
+      return new THREE.MeshBasicMaterial({
+        color: '#fff1f2',
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+    }, [combatAnimRef]);
+
     useEffect(() => {
       return () => {
         hpMat?.dispose();
         cdMat?.dispose();
+        hitFlashMat?.dispose();
       };
-    }, [hpMat, cdMat]);
+    }, [hpMat, cdMat, hitFlashMat]);
 
     useEffect(() => {
       return () => {
@@ -167,11 +188,13 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
       side === 'light' ? LIGHT_CD_READY : side === 'dark' ? DARK_CD_READY : ELEM_CD_READY;
 
     useFrame((state, delta) => {
-      const t = state.clock.elapsedTime;
+      const t = state.clock.elapsedTime + animSeed;
       const dt = Math.min(delta, 0.05);
       const attacking = combatAnimRef ? combatAnimRef.current.attacking : isAttacking;
       const invuln = combatAnimRef ? combatAnimRef.current.invulnerable : isInvulnerable;
+      const hitFlash = combatAnimRef ? combatAnimRef.current.hitFlash : false;
       const moveSpeed = combatAnimRef ? combatAnimRef.current.moveSpeed : 0;
+      const isDead = combatAnimRef ? combatAnimRef.current.hpRatio <= 0.001 : false;
 
       if (moveSpeed > 0.04) {
         walkPhaseRef.current += dt * (7.5 + Math.min(1.5, moveSpeed) * 6.5);
@@ -181,7 +204,12 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
       const walkFactor = moveSpeed > 0.04 ? Math.min(1, moveSpeed) : 0;
 
       if (rootRef.current) {
-        if (proto.floats) {
+        const hitPunch = hitFlash && !isDead ? 1.08 : 1;
+        rootRef.current.scale.setScalar(hitPunch);
+        if (isDead) {
+          rootRef.current.position.y = 0;
+          rootRef.current.rotation.z = 0;
+        } else if (proto.floats) {
           rootRef.current.position.y = 0.2 + Math.sin(t * 2.85) * 0.075;
           rootRef.current.rotation.z = THREE.MathUtils.lerp(rootRef.current.rotation.z, 0, dt * 8);
         } else if (walkFactor > 0) {
@@ -276,18 +304,25 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
         }
       }
 
+      if (hitFlashMeshRef.current) {
+        hitFlashMeshRef.current.visible = hitFlash && !isDead;
+      }
+
       if (hpMat && combatAnimRef) {
         const ratio = Math.max(0, Math.min(1, combatAnimRef.current.hpRatio));
         if (arenaHpGroupRef.current) {
           arenaHpGroupRef.current.visible = ratio > 0.001;
         }
         hpMat.uniforms.uProgress.value = ratio <= 0.001 ? 0 : Math.max(0.02, ratio);
-        hpMat.uniforms.uColor.value.set(
-          ratio > 0.6 ? '#22c55e' : ratio > 0.3 ? '#f59e0b' : '#ef4444'
+        hpMat.uniforms.uColor.value.copy(
+          ratio > 0.6 ? HP_GREEN : ratio > 0.3 ? HP_AMBER : HP_RED
         );
       }
 
       if (cdMat) {
+        if (cdMeshRef.current && combatAnimRef) {
+          cdMeshRef.current.visible = !isDead;
+        }
         const cd = combatAnimRef ? combatAnimRef.current.cooldownRatio : cooldownRatio ?? 0;
         cdMat.uniforms.uProgress.value = Math.max(0.03, 1 - cd);
         const ready = cd <= 0.015;
@@ -332,9 +367,10 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
           </group>
         )}
 
-        {/* GPU Shader Combat Cooldown Ring */}
+        {/* GPU Shader Combat Cooldown Ring (auto-hides on KO so it never stands vertically out of floor!) */}
         {cdMat && (
           <mesh
+            ref={cdMeshRef}
             geometry={rings.cdRingGeo}
             material={cdMat}
             position={[0, 0.04, 0]}
@@ -459,6 +495,19 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             geometry={invulnShield.geometry}
             material={invulnShield.material}
             position={[0, 0.65, 0]}
+            dispose={null}
+          />
+        )}
+
+        {/* Brief Additive 3D Hit-Flash Aura (matches 2D combat hit flash parity!) */}
+        {hitFlashMat && (
+          <mesh
+            ref={hitFlashMeshRef}
+            visible={false}
+            geometry={invulnShield.geometry}
+            material={hitFlashMat}
+            position={[0, 0.58, 0]}
+            scale={0.86}
             dispose={null}
           />
         )}
