@@ -593,50 +593,7 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
     }
   );
 
-  // --- 5.5. Inlaid Floor Battle Dais, Compass Spikes & Perimeter Floor Trim (all <= 0.025 Y!) ---
-  parts.push(
-    {
-      geometry: new THREE.TorusGeometry(2.38, 0.036, 6, 36),
-      disposeSource: true,
-      position: [0, 0.009, 0],
-      rotation: [Math.PI / 2, 0, 0],
-      ...metalMat,
-    },
-    {
-      geometry: new THREE.TorusGeometry(1.76, 0.024, 6, 32),
-      disposeSource: true,
-      position: [0, 0.009, 0],
-      rotation: [Math.PI / 2, 0, 0],
-      ...metalMat,
-    },
-    // 4 Cardinal compass floor inlays radiating from center medallion
-    {
-      geometry: new THREE.BoxGeometry(0.14, 0.012, 1.02),
-      disposeSource: true,
-      position: [0, 0.008, -2.86],
-      ...metalMat,
-    },
-    {
-      geometry: new THREE.BoxGeometry(0.14, 0.012, 1.02),
-      disposeSource: true,
-      position: [0, 0.008, 2.86],
-      ...metalMat,
-    },
-    {
-      geometry: new THREE.BoxGeometry(1.02, 0.012, 0.14),
-      disposeSource: true,
-      position: [-2.86, 0.008, 0],
-      ...metalMat,
-    },
-    {
-      geometry: new THREE.BoxGeometry(1.02, 0.012, 0.14),
-      disposeSource: true,
-      position: [2.86, 0.008, 0],
-      ...metalMat,
-    }
-  );
-
-  // Recessed metallic floor border frame & 4 corner diamond floor medallions
+  // --- 5.5. Recessed Metallic Perimeter Floor Trim & 4 Corner Diamond Medallions (all <= 0.025 Y!) ---
   const floorTrimPos = ARENA_HALF_SIZE - 0.52;
   const floorTrimSpan = floorTrimPos * 2;
   parts.push(

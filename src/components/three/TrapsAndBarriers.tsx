@@ -387,6 +387,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                     emissiveIntensity={0.85}
                     roughness={0.45}
                     transparent
+                    depthWrite={false}
                     toneMapped={false}
                   />
                 </mesh>
@@ -411,14 +412,15 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                     toneMapped={false}
                   />
                 </mesh>
-                {/* Multi-layered volcanic flame geyser (outer tongues + magma droplets & white-hot core) */}
+                {/* Multi-layered volcanic flame geyser (renders cleanly ABOVE lavaCore & warnRing) */}
                 <mesh
                   ref={(el) => {
                     lavaPlumeOuterRefs.current[idx] = el;
                   }}
                   geometry={shared.lavaPlumeOuter}
                   material={shared.lavaPlumeOuterMat}
-                  position={[0, 0.04, 0]}
+                  position={[0, 0.06, 0]}
+                  renderOrder={7}
                   visible={false}
                   dispose={null}
                 />
@@ -428,7 +430,8 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   }}
                   geometry={shared.lavaPlumeInner}
                   material={shared.lavaPlumeInnerMat}
-                  position={[0, 0.04, 0]}
+                  position={[0, 0.06, 0]}
+                  renderOrder={6}
                   visible={false}
                   dispose={null}
                 />

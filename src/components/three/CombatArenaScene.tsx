@@ -889,17 +889,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         />
       </mesh>
 
-      {/* Engraved Center Battle Medallion & Subtle Fighter Spawn Runes */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.006, 0]}>
-        <planeGeometry args={[4.4, 4.4]} />
-        <meshBasicMaterial
-          map={runeTex}
-          color={biome === 'light' ? '#d9a441' : biome === 'mid' ? '#7dd3fc' : '#f43f5e'}
-          transparent
-          opacity={biome === 'light' ? 0.28 : 0.24}
-          depthWrite={false}
-        />
-      </mesh>
+      {/* Subtle Fighter Spawn Runes */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.2, 0.007, 0]}>
         <planeGeometry args={[2.3, 2.3]} />
         <meshBasicMaterial

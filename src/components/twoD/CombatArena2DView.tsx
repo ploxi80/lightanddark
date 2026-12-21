@@ -205,13 +205,7 @@ function buildStaticArenaBackdrop(
     }
   }
 
-  // Engraved Center Battle Medallion + Metallic Compass Spikes & Perimeter Floor Trim
-  const medColor =
-    biome === 'light'
-      ? 'rgba(202, 152, 54, 0.46)'
-      : biome === 'mid'
-      ? 'rgba(125, 211, 252, 0.34)'
-      : 'rgba(244, 63, 94, 0.4)';
+  // Recessed Metallic Perimeter Floor Trim & 4 Corner Diamond Plaques
   const floorTrimMetal =
     biome === 'light'
       ? 'rgba(218, 168, 62, 0.55)'
@@ -219,7 +213,6 @@ function buildStaticArenaBackdrop(
       ? 'rgba(148, 132, 102, 0.42)'
       : 'rgba(185, 28, 28, 0.48)';
 
-  // Continuous inset metallic floor border & 4 corner diamond plaques
   const insetPx = 0.52 * scale;
   ctx.strokeStyle = floorTrimMetal;
   ctx.lineWidth = Math.max(1.4, scale * 0.07);
@@ -246,37 +239,6 @@ function buildStaticArenaBackdrop(
     ctx.closePath();
     ctx.fill();
   }
-
-  ctx.strokeStyle = medColor;
-  ctx.lineWidth = Math.max(1.6, scale * 0.09);
-  ctx.beginPath();
-  ctx.arc(cx, cy, 2.38 * scale, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.lineWidth = Math.max(1.1, scale * 0.055);
-  ctx.beginPath();
-  ctx.arc(cx, cy, 1.76 * scale, 0, Math.PI * 2);
-  ctx.stroke();
-  // 4 Cardinal compass floor inlays radiating from center medallion
-  ctx.strokeStyle = floorTrimMetal;
-  ctx.lineWidth = Math.max(1.8, scale * 0.09);
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * 2.38 * scale, cy + Math.sin(a) * 2.38 * scale);
-    ctx.lineTo(cx + Math.cos(a) * 3.35 * scale, cy + Math.sin(a) * 3.35 * scale);
-    ctx.stroke();
-  }
-  // 8-point center arcane star
-  ctx.strokeStyle = medColor;
-  ctx.lineWidth = Math.max(1, scale * 0.05);
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a1 = (i * Math.PI) / 4;
-    const a2 = ((i + 3) * Math.PI) / 4;
-    ctx.moveTo(cx + Math.cos(a1) * 1.75 * scale, cy + Math.sin(a1) * 1.75 * scale);
-    ctx.lineTo(cx + Math.cos(a2) * 1.75 * scale, cy + Math.sin(a2) * 1.75 * scale);
-  }
-  ctx.stroke();
 
   // Subtle Light & Dark Spawn Runes at (-6.2, 0) and (+6.2, 0)
   const drawSpawnRune = (wx: number, color: string) => {
