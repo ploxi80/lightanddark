@@ -826,20 +826,25 @@ export function computeCombatAiInput(
     desiredDist = 2.75 + Math.sin(t * 4.2 + roleSeed) * 0.35;
   }
 
-  // Active AoE evasion (both Phoenix & Banshee!) vs. Timed Dive-Punish!
+  // Active AoE evasion (both Phoenix & Banshee!) vs. Timed Dive-Punish vs. Smooth Proportional Distance Hold!
   const shouldEvadeOppAoe =
     oppErupting &&
     ((opp.invulnerableTimer > 0.24 && dist < 3.55) ||
       (opp.invulnerableTimer <= 0 && enemyRingRemaining > 0.12 && dist < 3.45));
 
+  let urgentDodge = false;
+
   if (shouldEvadeOppAoe) {
-    // Step cleanly to the outer edge of the active blast (hover at ~3.55 so we can dive back in!)
-    steerX -= toOppX * 2.1 * Math.max(0.55, dodgeSkill);
-    steerZ -= toOppZ * 2.1 * Math.max(0.55, dodgeSkill);
+    // Smoothly push to the outer edge of the active blast (stronger inside blast, tapering off near edge)
+    const evadeFactor = Math.max(0.35, Math.min(1, (3.75 - dist) / 1.4));
+    steerX -= toOppX * 2.1 * evadeFactor * Math.max(0.55, dodgeSkill);
+    steerZ -= toOppZ * 2.1 * evadeFactor * Math.max(0.55, dodgeSkill);
+    urgentDodge = true;
   } else if (selfBansheeScreaming && dist > 1.2) {
     // Actively chase target while Banshee's moving sonic scream is active!
-    steerX += toOppX * 2.15;
-    steerZ += toOppZ * 2.15;
+    const chaseFactor = Math.min(1, (dist - 1.0) / 0.8);
+    steerX += toOppX * 2.15 * chaseFactor;
+    steerZ += toOppZ * 2.15 * chaseFactor;
   } else if (
     isCloseRange &&
     self.cooldown <= 0.2 &&
@@ -849,27 +854,37 @@ export function computeCombatAiInput(
     // Timed dive-punish: close distance right as invulnerability fades or while opponent is recovering!
     steerX += toOppX * 2.35;
     steerZ += toOppZ * 2.35;
-  } else if (dist > desiredDist + 0.65) {
-    steerX += toOppX * (1.2 + stalemateBoost * 0.5);
-    steerZ += toOppZ * (1.2 + stalemateBoost * 0.5);
-  } else if (
-    dist < desiredDist - 0.65 &&
-    !selfBansheeScreaming &&
-    (!isCloseRange || (self.cooldown > 0.35 && !isPhoenixMirror))
-  ) {
-    steerX -= toOppX * 1.05;
-    steerZ -= toOppZ * 1.05;
+  } else {
+    // Smooth continuous distance spring with calm deadband (±0.45) -> zero 60Hz chatter at desiredDist!
+    const distErr = dist - desiredDist;
+    if (distErr > 0.45) {
+      const ramp = Math.min(1, (distErr - 0.45) / 1.35);
+      steerX += toOppX * (1.25 + stalemateBoost * 0.5) * ramp;
+      steerZ += toOppZ * (1.25 + stalemateBoost * 0.5) * ramp;
+    } else if (
+      distErr < -0.45 &&
+      !selfBansheeScreaming &&
+      (!isCloseRange || (self.cooldown > 0.35 && !isPhoenixMirror))
+    ) {
+      const ramp = Math.min(1, (-distErr - 0.45) / 1.35);
+      steerX -= toOppX * 1.05 * ramp;
+      steerZ -= toOppZ * 1.05 * ramp;
+    }
   }
 
-  // Irregular orbital strafing + active LOS peeking around blocking pillars
+  // Smooth continuous orbital strafing (Math.tanh avoids abrupt 1-frame sign flips!) + LOS peeking
   const directLos =
     self.attackType === 'projectile'
       ? inspectLineOfSight(state, self.x, self.z, opp.x, opp.z, selfProjRadius)
       : { clear: true, blockedByBarrier: false, blockedByCrystal: false };
-  const strafeSign = rhythmWave >= 0 ? 1 : -1;
-  const strafeWeight = !directLos.clear && self.attackType === 'projectile' ? 1.55 : 0.72;
-  steerX += -toOppZ * strafeWeight * strafeSign;
-  steerZ += toOppX * strafeWeight * strafeSign;
+  const smoothStrafeDir = Math.tanh(rhythmWave * 2.1);
+  const peekDir = rhythmWave >= 0 ? 1 : -1;
+  const strafeWeight =
+    !directLos.clear && self.attackType === 'projectile'
+      ? 1.55 * peekDir
+      : 0.72 * smoothStrafeDir;
+  steerX += -toOppZ * strafeWeight;
+  steerZ += toOppX * strafeWeight;
 
   // 2. Dodge incoming enemy projectiles (perpendicular vector)
   for (const p of state.projectiles) {
@@ -893,44 +908,54 @@ export function computeCombatAiInput(
       const urgency = (1 - pDist / 7.5) * 2.85 * dodgeSkill;
       steerX += perpX * urgency;
       steerZ += perpZ * urgency;
+      if (pDist < 5.0) urgentDodge = true;
     }
   }
 
-  // 3. Avoid active/telegraphed Lava & Spikes and Water pools (GROUND units only!)
+  // 3. Avoid active/telegraphed Lava & Spikes and Water pools with smooth radial falloff (GROUND units only!)
   if (!self.isFlying) {
     for (const trap of state.traps) {
       const tx = self.x - trap.x;
       const tz = self.z - trap.z;
       const tDist = Math.hypot(tx, tz);
-      const safeRadius = trap.radius + self.radius + 1.1;
+      const safeRadius = trap.radius + self.radius + 1.25;
       if (tDist < safeRadius) {
+        const falloff = Math.max(0, Math.min(1, (safeRadius - tDist) / 1.35));
         const weight =
           trap.kind === 'water'
-            ? 0.9
+            ? 0.95
             : trap.state === 'active'
             ? 3.4
             : trap.state === 'telegraph'
             ? 2.8
-            : 0.4;
+            : 0.35;
         const nx = tDist > 0.01 ? tx / tDist : 1;
         const nz = tDist > 0.01 ? tz / tDist : 0;
-        steerX += nx * weight * dodgeSkill;
-        steerZ += nz * weight * dodgeSkill;
+        steerX += nx * weight * falloff * dodgeSkill;
+        steerZ += nz * weight * falloff * dodgeSkill;
+        if ((trap.state === 'active' || trap.state === 'telegraph') && falloff > 0.4) {
+          urgentDodge = true;
+        }
       }
     }
   }
 
-  // 4. Obstacle repulsion (solid barriers & intact crystals) + wall margin
+  // 4. Smooth continuous obstacle repulsion + subtle tangential slide around pillars & crystals
+  const slideSign = role === 'attacker' ? 1 : -1;
   for (const b of state.barriers) {
     if (b.state !== 'solid') continue;
     const bx = self.x - b.x;
     const bz = self.z - b.z;
     const bDist = Math.hypot(bx, bz);
-    if (bDist < b.radius + self.radius + 1.0) {
+    const pad = 1.25;
+    const outer = b.radius + self.radius + pad;
+    if (bDist < outer) {
+      const falloff = Math.max(0, Math.min(1, (outer - bDist) / pad));
       const nx = bDist > 0.01 ? bx / bDist : 1;
       const nz = bDist > 0.01 ? bz / bDist : 0;
-      steerX += nx * 1.9;
-      steerZ += nz * 1.9;
+      const push = 2.1 * falloff;
+      steerX += (nx + -nz * 0.32 * slideSign) * push;
+      steerZ += (nz + nx * 0.32 * slideSign) * push;
     }
   }
   for (const c of state.crystals) {
@@ -938,39 +963,57 @@ export function computeCombatAiInput(
     const cx = self.x - c.x;
     const cz = self.z - c.z;
     const cDist = Math.hypot(cx, cz);
-    if (cDist < c.radius + self.radius + 0.8) {
+    const pad = 1.0;
+    const outer = c.radius + self.radius + pad;
+    if (cDist < outer) {
+      const falloff = Math.max(0, Math.min(1, (outer - cDist) / pad));
       const nx = cDist > 0.01 ? cx / cDist : 1;
       const nz = cDist > 0.01 ? cz / cDist : 0;
-      steerX += nx * 1.4;
-      steerZ += nz * 1.4;
+      const push = 1.55 * falloff;
+      steerX += (nx + -nz * 0.25 * slideSign) * push;
+      steerZ += (nz + nx * 0.25 * slideSign) * push;
     }
   }
 
-  const wallMargin = ARENA_HALF_SIZE - 1.5;
+  // Smooth continuous wall & Sudden Death margin ramp (eliminates 60Hz wall-edge oscillation!)
+  const wallStartMargin = ARENA_HALF_SIZE - 2.35;
+  const wallRampSpan = 1.35;
   const effectiveMargin =
     state.suddenDeathEnabled && state.suddenDeathProgress > 0
-      ? Math.min(wallMargin, Math.max(0.35, state.suddenDeathSafeHalfSize - self.radius - 0.75))
-      : wallMargin;
+      ? Math.min(wallStartMargin, Math.max(0.25, state.suddenDeathSafeHalfSize - self.radius - 1.35))
+      : wallStartMargin;
   const marginPush =
     state.suddenDeathEnabled && state.suddenDeathProgress > 0
-      ? 3.2 * Math.max(0.65, dodgeSkill)
-      : 1.65;
-  if (self.x > effectiveMargin) steerX -= marginPush;
-  if (self.x < -effectiveMargin) steerX += marginPush;
-  if (self.z > effectiveMargin) steerZ -= marginPush;
-  if (self.z < -effectiveMargin) steerZ += marginPush;
+      ? 3.4 * Math.max(0.65, dodgeSkill)
+      : 1.85;
+  if (self.x > effectiveMargin) {
+    steerX -= marginPush * Math.min(1, (self.x - effectiveMargin) / wallRampSpan);
+  } else if (self.x < -effectiveMargin) {
+    steerX += marginPush * Math.min(1, (-self.x - effectiveMargin) / wallRampSpan);
+  }
+  if (self.z > effectiveMargin) {
+    steerZ -= marginPush * Math.min(1, (self.z - effectiveMargin) / wallRampSpan);
+  } else if (self.z < -effectiveMargin) {
+    steerZ += marginPush * Math.min(1, (-self.z - effectiveMargin) / wallRampSpan);
+  }
 
-  // Extra strong center pull if actually standing on encroaching Sudden Death lava
+  // Smooth strong center pull if actually standing on encroaching Sudden Death lava
   if (
     state.suddenDeathEnabled &&
     state.suddenDeathProgress > 0 &&
-    state.suddenDeathSafeHalfSize > 0.5 &&
-    (Math.abs(self.x) > state.suddenDeathSafeHalfSize ||
-      Math.abs(self.z) > state.suddenDeathSafeHalfSize)
+    state.suddenDeathSafeHalfSize > 0.5
   ) {
-    const cDist = Math.max(0.01, Math.hypot(self.x, self.z));
-    steerX += (-self.x / cDist) * 4.5 * Math.max(0.6, dodgeSkill);
-    steerZ += (-self.z / cDist) * 4.5 * Math.max(0.6, dodgeSkill);
+    const excess = Math.max(
+      Math.abs(self.x) - state.suddenDeathSafeHalfSize,
+      Math.abs(self.z) - state.suddenDeathSafeHalfSize
+    );
+    if (excess > 0) {
+      const cDist = Math.max(0.01, Math.hypot(self.x, self.z));
+      const lavaUrgency = Math.min(1, 0.35 + excess / 1.1);
+      steerX += (-self.x / cDist) * 4.5 * lavaUrgency * Math.max(0.6, dodgeSkill);
+      steerZ += (-self.z / cDist) * 4.5 * lavaUrgency * Math.max(0.6, dodgeSkill);
+      urgentDodge = true;
+    }
   }
 
   // 5. Aim calculation with velocity lead for ranged projectiles
@@ -1015,16 +1058,45 @@ export function computeCombatAiInput(
 
     if (!eightWayAligned && self.cooldown <= 0.4 && dist > 1.6) {
       const perpSign = signedPerp >= 0 ? 1 : -1;
-      // Nudge smoothly onto the nearest 8-way firing line
-      steerX += -snapped.z * perpSign * (1.35 * Math.max(0.5, leadSkill));
-      steerZ += snapped.x * perpSign * (1.35 * Math.max(0.5, leadSkill));
+      // Smooth ramp onto the nearest 8-way firing line (no 60Hz snap across alignTol!)
+      const alignRamp = Math.max(0, Math.min(1, (perpDist - alignTol * 0.7) / 0.8));
+      steerX += -snapped.z * perpSign * (1.35 * alignRamp * Math.max(0.5, leadSkill));
+      steerZ += snapped.x * perpSign * (1.35 * alignRamp * Math.max(0.5, leadSkill));
     }
   }
 
-  // Normalize steering (after any 8-way line-up bias)
+  // Proportional steering magnitude with standstill deadband (never amplifies tiny balanced forces to 100% speed!)
   const sLen = Math.hypot(steerX, steerZ);
-  const moveX = sLen > 0.05 ? steerX / sLen : 0;
-  const moveZ = sLen > 0.05 ? steerZ / sLen : 0;
+  let targetMoveX = 0;
+  let targetMoveZ = 0;
+  if (sLen > 0.24) {
+    const mag = Math.min(1, (sLen - 0.24) / 0.65);
+    targetMoveX = (steerX / sLen) * mag;
+    targetMoveZ = (steerZ / sLen) * mag;
+  }
+
+  // Per-fighter framerate-independent steering smoothing (eliminates rapid back-and-forth vibration in place!)
+  if (self.aiSteerLastTime < 0) {
+    self.aiSteerX = targetMoveX;
+    self.aiSteerZ = targetMoveZ;
+    self.aiSteerLastTime = t;
+  } else {
+    const elapsedDt = t - self.aiSteerLastTime;
+    const dt = elapsedDt > 0.0001 ? Math.min(0.05, elapsedDt) : 1 / 60;
+    const smoothRate = urgentDodge ? 22 : 10.5;
+    const alpha = 1 - Math.exp(-smoothRate * dt);
+    self.aiSteerX += (targetMoveX - self.aiSteerX) * alpha;
+    self.aiSteerZ += (targetMoveZ - self.aiSteerZ) * alpha;
+    self.aiSteerLastTime = t;
+  }
+
+  const outLen = Math.hypot(self.aiSteerX, self.aiSteerZ);
+  let moveX = outLen >= 0.08 ? self.aiSteerX : 0;
+  let moveZ = outLen >= 0.08 ? self.aiSteerZ : 0;
+  if (outLen > 1) {
+    moveX /= outLen;
+    moveZ /= outLen;
+  }
 
   // 6. Firing decision with asymmetric timing variation & Phoenix-mirror anti-sync
   let fire = false;

@@ -2525,4 +2525,57 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(getPiecePrototype('wizard', false, false)).toBe(cachedWizard);
     expect(getProjectilePrototype('fireball')).toBe(cachedFireball);
   });
+
+  it('moves Combat AI smoothly near arena walls without rapid 60Hz back-and-forth jitter', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'light_archer_1',
+        unitId: 'archer',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'dark_knight',
+        unitId: 'goblin',
+        side: 'dark',
+        originalFaction: 'dark',
+        startHp: 12,
+        maxHp: 12,
+        colorBonus: 3,
+        isElemental: false,
+      },
+    };
+
+    // Place ranged AI right against the left wall margin while kiting away from a close melee opponent
+    const sim = createCombatState(setup, 'classic', 19, false, 'free');
+    sim.attacker.x = -7.65;
+    sim.attacker.z = 0;
+    sim.attacker.cooldown = 1.2;
+    sim.defender.x = -4.2;
+    sim.defender.z = 0;
+
+    let prevSignX = 0;
+    let signFlipsX = 0;
+    const idle = { moveX: 0, moveZ: 0, fire: false };
+
+    for (let i = 0; i < 60; i++) {
+      const aiIn = computeCombatAiInput(sim, 'attacker', 'hard');
+      const signX = aiIn.moveX > 0.08 ? 1 : aiIn.moveX < -0.08 ? -1 : 0;
+      if (signX !== 0 && prevSignX !== 0 && signX !== prevSignX) {
+        signFlipsX++;
+      }
+      if (signX !== 0) prevSignX = signX;
+      stepCombatSimulation(sim, { ...aiIn, fire: false }, idle, 1 / 60);
+    }
+
+    // Previously this oscillated 20-30 times/sec; smooth ramps + steering damping keep flips <= 2
+    expect(signFlipsX).toBeLessThanOrEqual(2);
+  });
 });

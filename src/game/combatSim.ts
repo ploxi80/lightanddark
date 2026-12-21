@@ -119,6 +119,11 @@ export interface FighterState {
   trapDamageCooldown: number;
   suddenDeathBurnAccum: number;
   slowedFactor: number;
+
+  // Per-fighter AI steering smoothing memory (prevents 60Hz jitter/oscillation in place)
+  aiSteerX: number;
+  aiSteerZ: number;
+  aiSteerLastTime: number;
 }
 
 export interface ProjectileState {
@@ -318,6 +323,10 @@ function createFighter(
     trapDamageCooldown: 0,
     suddenDeathBurnAccum: 0,
     slowedFactor: 1,
+
+    aiSteerX: 0,
+    aiSteerZ: 0,
+    aiSteerLastTime: -1,
   };
 }
 
