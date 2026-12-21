@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ALL_FACTION_UNIT_IDS, createInitialPieces, ELEMENTAL_IDS, getUnitDef } from '../units';
 import {
@@ -2477,19 +2477,12 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     // Physical slot stability: if GP1 (index 0) is null and GP2 (index 1) is connected, slot 0 must be null!
     const gp2 = makeMockGamepad({});
     (gp2 as unknown as { index: number }).index = 1;
-    const origGetGamepads = navigator.getGamepads;
-    Object.defineProperty(navigator, 'getGamepads', {
-      configurable: true,
-      value: () => [null, gp2],
-    });
+    vi.stubGlobal('navigator', { getGamepads: () => [null, gp2] });
     try {
       expect(getGamepadBySlot(0)).toBeNull();
       expect(getGamepadBySlot(1)).toBe(gp2);
     } finally {
-      Object.defineProperty(navigator, 'getGamepads', {
-        configurable: true,
-        value: origGetGamepads,
-      });
+      vi.unstubAllGlobals();
     }
   });
 });
