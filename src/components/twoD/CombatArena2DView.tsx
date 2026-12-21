@@ -9,6 +9,11 @@ import {
   stepCombatSimulation,
 } from '../../game/combatSim';
 import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
+import {
+  ARENA_COUNTDOWN_DELAY_SEC,
+  easeOutCubic,
+  sampleArenaReveal,
+} from '../../game/combatTransition';
 import { Faction } from '../../game/types';
 import { soundManager } from '../../audio/sound';
 import { CombatAiFn, CombatHudSnapshot } from '../three/CombatArenaScene';
@@ -494,6 +499,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     let cachedBackdrop: HTMLCanvasElement | null = null;
     let cachedBackdropSize = 0;
 
+    let revealStartedAt: number | null = useArchonStore.getState().arenaRevealStartedAt;
+    let revealDelay = revealStartedAt !== null ? ARENA_COUNTDOWN_DELAY_SEC : 0;
     let countdown = 3.0;
     let lastCountdownStep = 4;
     let fightBannerTimer = 0;
@@ -578,7 +585,10 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       let forceHudPush = false;
 
       if (!sim.finished && !sim.paused) {
-        if (countdown > 0) {
+        if (revealDelay > 0) {
+          revealDelay = Math.max(0, revealDelay - dt);
+          if (revealDelay === 0) forceHudPush = true;
+        } else if (countdown > 0) {
           const step = Math.ceil(countdown);
           if (step !== lastCountdownStep) {
             lastCountdownStep = step;
@@ -641,6 +651,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           elapsed: sim.elapsed,
           paused: sim.paused,
           outcome: sim.outcome,
+          isRevealing: revealDelay > 0,
           countdownRemaining: countdown,
           showFightBanner: fightBannerTimer > 0,
           suddenDeathEnabled: sim.suddenDeathEnabled,
@@ -670,6 +681,23 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
         canvas.height = pixelSize;
         canvas.style.width = `${cssSize}px`;
         canvas.style.height = `${cssSize}px`;
+      }
+
+      // Smooth post-portal 2D arena zoom-out (1.07 -> 1.0) & brightness settle
+      let arrivalSample: ReturnType<typeof sampleArenaReveal> | null = null;
+      if (revealStartedAt !== null) {
+        const rev = sampleArenaReveal(revealStartedAt, performance.now());
+        if (rev.isComplete) {
+          revealStartedAt = null;
+          canvas.style.transform = '';
+          canvas.style.filter = '';
+        } else {
+          arrivalSample = rev;
+          const zoom = 1.07 - rev.openEased * 0.07;
+          const bright = 1.16 - rev.openEased * 0.16;
+          canvas.style.transform = `scale(${zoom.toFixed(4)})`;
+          canvas.style.filter = `brightness(${bright.toFixed(3)})`;
+        }
       }
 
       if (!cachedBackdrop || cachedBackdropSize !== pixelSize) {
@@ -1064,13 +1092,72 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.restore();
         }
 
-        // 8. Fighters (Attacker & Defender)
+        // 8. Fighters (Attacker & Defender) + Post-Portal Arrival Light Beams & Landing Rings
         for (const f of [sim.attacker, sim.defender]) {
           if (f.hp <= 0) continue;
           const fx = toX(f.x);
           const fy = toY(f.z);
           const fr = f.radius * scale * 1.06;
-          drawUnitToken2D(ctx, f.effectiveUnitId, f.side, fx, fy, fr, {
+
+          let drawY = fy;
+          let drawR = fr;
+          let drawAlpha = 1;
+
+          if (arrivalSample && !arrivalSample.isComplete) {
+            const arr = arrivalSample.arrivalT;
+            const arrEased = easeOutCubic(arr);
+            const beamRgb =
+              f.side === 'light'
+                ? '251, 191, 36'
+                : f.side === 'dark'
+                ? '244, 63, 94'
+                : '56, 189, 248';
+
+            // Vertical arrival light beam onto spawn rune
+            const beamAlpha =
+              arr <= 0
+                ? 0.22 * arrivalSample.openT
+                : arr < 0.72
+                ? 0.36 + Math.sin((arr / 0.72) * Math.PI) * 0.28
+                : Math.max(0, (1 - (arr - 0.72) / 0.28) * 0.36);
+
+            if (beamAlpha > 0.01) {
+              const beamHalfW = fr * (0.85 + (1 - arrEased) * 0.65);
+              const beamH = scale * 4.4;
+              const beamGrad = ctx.createLinearGradient(fx, fy - beamH, fx, fy + fr * 0.6);
+              beamGrad.addColorStop(0, `rgba(${beamRgb}, 0)`);
+              beamGrad.addColorStop(0.55, `rgba(${beamRgb}, ${(beamAlpha * 0.65).toFixed(3)})`);
+              beamGrad.addColorStop(1, `rgba(${beamRgb}, ${beamAlpha.toFixed(3)})`);
+              ctx.save();
+              ctx.fillStyle = beamGrad;
+              ctx.fillRect(fx - beamHalfW, fy - beamH, beamHalfW * 2, beamH + fr * 0.6);
+              ctx.restore();
+            }
+
+            // Expanding touchdown energy ring on spawn rune
+            const ringP = Math.max(0, Math.min(1, (arr - 0.32) / 0.68));
+            const ringR = fr * (0.9 + easeOutCubic(ringP) * 2.1);
+            const ringAlpha = ringP > 0 ? Math.max(0, (1 - ringP) * 0.85) : arr * 0.45;
+            if (ringAlpha > 0.01) {
+              ctx.save();
+              ctx.strokeStyle = `rgba(${beamRgb}, ${ringAlpha.toFixed(3)})`;
+              ctx.lineWidth = Math.max(2, scale * 0.12 * (1 - ringP * 0.55));
+              ctx.beginPath();
+              ctx.arc(fx, fy, ringR, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            const settleBounce =
+              arr > 0.72 ? Math.sin(((arr - 0.72) / 0.28) * Math.PI) * 0.08 : 0;
+            drawY = fy - (1 - arrEased) * scale * 2.2;
+            drawR = fr * (0.68 + arrEased * 0.32 + settleBounce);
+            drawAlpha = Math.max(0.12, Math.min(1, arr * 1.45 + 0.15));
+          }
+
+          ctx.save();
+          ctx.globalAlpha = drawAlpha;
+          drawUnitToken2D(ctx, f.effectiveUnitId, f.side, fx, drawY, drawR, {
             facingAngle: Math.atan2(f.facingZ, f.facingX),
             showFacingChevron: true,
             hitFlash: f.hitFlashTimer > 0,
@@ -1079,6 +1166,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             cooldownRatio: Math.max(0, Math.min(1, f.cooldown / f.cooldownDuration)),
             timeSec: tSec,
           });
+          ctx.restore();
         }
 
         // 9. Projectiles (all 15 bespoke unit visuals)

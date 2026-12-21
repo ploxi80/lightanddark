@@ -10,7 +10,12 @@ import {
   stepCombatSimulation,
 } from '../../game/combatSim';
 import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
-import { CombatOutcome, Difficulty, Faction } from '../../game/types';
+import {
+  ARENA_COUNTDOWN_DELAY_SEC,
+  easeOutCubic,
+  sampleArenaReveal,
+} from '../../game/combatTransition';
+import { CombatOutcome, Difficulty, Faction, Side } from '../../game/types';
 import { CombatFighterAnimState, PieceFigure } from './PieceModels';
 import { TrapsAndBarriers } from './TrapsAndBarriers';
 import { ProjectilesAndVFX } from './ProjectilesAndVFX';
@@ -191,6 +196,189 @@ const SuddenDeathLava3D: React.FC<{ combatRef: React.MutableRefObject<CombatStat
   }
 );
 
+function getArrivalBeamColor(side: Side): string {
+  if (side === 'light') return '#fbbf24';
+  if (side === 'dark') return '#f43f5e';
+  return '#38bdf8';
+}
+
+/**
+ * Lightweight zero-re-render 3D arrival beams & touchdown rune rings at both fighter spawn points.
+ * Plays smoothly during the post-portal Arena reveal and auto-hides (0 draw calls during combat!).
+ */
+const ArenaArrivalVFX: React.FC<{
+  attackerX: number;
+  attackerZ: number;
+  attackerSide: Side;
+  defenderX: number;
+  defenderZ: number;
+  defenderSide: Side;
+  revealStartRef: React.MutableRefObject<number | null>;
+}> = React.memo(
+  ({
+    attackerX,
+    attackerZ,
+    attackerSide,
+    defenderX,
+    defenderZ,
+    defenderSide,
+    revealStartRef,
+  }) => {
+    const groupRef = useRef<THREE.Group>(null);
+    const attBeamRef = useRef<THREE.Mesh>(null);
+    const defBeamRef = useRef<THREE.Mesh>(null);
+    const attRingRef = useRef<THREE.Mesh>(null);
+    const defRingRef = useRef<THREE.Mesh>(null);
+
+    const resources = useMemo(() => {
+      const beamGeo = new THREE.CylinderGeometry(0.32, 0.92, 6.2, 20, 1, true);
+      const ringGeo = new THREE.RingGeometry(0.55, 0.92, 32);
+
+      const attBeamMat = new THREE.MeshBasicMaterial({
+        color: getArrivalBeamColor(attackerSide),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const defBeamMat = new THREE.MeshBasicMaterial({
+        color: getArrivalBeamColor(defenderSide),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const attRingMat = new THREE.MeshBasicMaterial({
+        color: getArrivalBeamColor(attackerSide),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const defRingMat = new THREE.MeshBasicMaterial({
+        color: getArrivalBeamColor(defenderSide),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+
+      return { beamGeo, ringGeo, attBeamMat, defBeamMat, attRingMat, defRingMat };
+    }, [attackerSide, defenderSide]);
+
+    useEffect(() => {
+      return () => {
+        resources.beamGeo.dispose();
+        resources.ringGeo.dispose();
+        resources.attBeamMat.dispose();
+        resources.defBeamMat.dispose();
+        resources.attRingMat.dispose();
+        resources.defRingMat.dispose();
+      };
+    }, [resources]);
+
+    useFrame((state) => {
+      const grp = groupRef.current;
+      if (!grp) return;
+      const startedAt = revealStartRef.current;
+      if (startedAt === null) {
+        grp.visible = false;
+        return;
+      }
+
+      const reveal = sampleArenaReveal(startedAt, performance.now());
+      if (reveal.isComplete) {
+        grp.visible = false;
+        return;
+      }
+
+      grp.visible = true;
+      const t = state.clock.elapsedTime;
+      const arr = reveal.arrivalT;
+
+      // Beam shines brightly during fighter descent, then dissolves cleanly after touchdown
+      const beamAlpha =
+        arr <= 0
+          ? 0.25 * reveal.openT
+          : arr < 0.72
+          ? 0.34 + Math.sin((arr / 0.72) * Math.PI) * 0.28
+          : Math.max(0, (1 - (arr - 0.72) / 0.28) * 0.34);
+
+      const beamScaleXZ = 0.75 + (1 - easeOutCubic(arr)) * 0.55;
+      resources.attBeamMat.opacity = beamAlpha;
+      resources.defBeamMat.opacity = beamAlpha;
+
+      if (attBeamRef.current) {
+        attBeamRef.current.scale.set(beamScaleXZ, 1, beamScaleXZ);
+        attBeamRef.current.rotation.y = t * 2.2;
+      }
+      if (defBeamRef.current) {
+        defBeamRef.current.scale.set(beamScaleXZ, 1, beamScaleXZ);
+        defBeamRef.current.rotation.y = -t * 2.2;
+      }
+
+      // Ground landing shockwave ring expands outward as fighters touch down
+      const ringProgress = Math.max(0, Math.min(1, (arr - 0.35) / 0.65));
+      const ringScale = 0.65 + easeOutCubic(ringProgress) * 2.45;
+      const ringAlpha = ringProgress > 0 ? Math.max(0, (1 - ringProgress) * 0.85) : arr * 0.45;
+      resources.attRingMat.opacity = ringAlpha;
+      resources.defRingMat.opacity = ringAlpha;
+
+      if (attRingRef.current) {
+        attRingRef.current.scale.set(ringScale, ringScale, 1);
+        attRingRef.current.rotation.z = t * 3.0;
+      }
+      if (defRingRef.current) {
+        defRingRef.current.scale.set(ringScale, ringScale, 1);
+        defRingRef.current.rotation.z = -t * 3.0;
+      }
+    });
+
+    return (
+      <group ref={groupRef} visible={false}>
+        <mesh
+          ref={attBeamRef}
+          position={[attackerX, 3.1, attackerZ]}
+          geometry={resources.beamGeo}
+          material={resources.attBeamMat}
+          dispose={null}
+        />
+        <mesh
+          ref={defBeamRef}
+          position={[defenderX, 3.1, defenderZ]}
+          geometry={resources.beamGeo}
+          material={resources.defBeamMat}
+          dispose={null}
+        />
+        <mesh
+          ref={attRingRef}
+          position={[attackerX, 0.04, attackerZ]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          geometry={resources.ringGeo}
+          material={resources.attRingMat}
+          dispose={null}
+        />
+        <mesh
+          ref={defRingRef}
+          position={[defenderX, 0.04, defenderZ]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          geometry={resources.ringGeo}
+          material={resources.defRingMat}
+          dispose={null}
+        />
+      </group>
+    );
+  }
+);
+
 export interface CombatHudSnapshot {
   attackerHp: number;
   attackerMaxHp: number;
@@ -203,6 +391,7 @@ export interface CombatHudSnapshot {
   elapsed: number;
   paused: boolean;
   outcome: CombatOutcome | null;
+  isRevealing: boolean;
   countdownRemaining: number;
   showFightBanner: boolean;
   suddenDeathEnabled: boolean;
@@ -301,6 +490,9 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     x: combatRef.current.defender.x,
     z: combatRef.current.defender.z,
   });
+  const initialRevealStart = useArchonStore.getState().arenaRevealStartedAt;
+  const revealStartRef = useRef<number | null>(initialRevealStart);
+  const revealDelayRef = useRef<number>(initialRevealStart !== null ? ARENA_COUNTDOWN_DELAY_SEC : 0);
   const countdownRef = useRef<number>(3.0);
   const lastCountdownStepRef = useRef<number>(4);
   const fightBannerTimerRef = useRef<number>(0);
@@ -423,7 +615,12 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     let forceHudPush = false;
 
     if (!sim.finished && !sim.paused) {
-      if (countdownRef.current > 0) {
+      if (revealDelayRef.current > 0) {
+        revealDelayRef.current = Math.max(0, revealDelayRef.current - dt);
+        if (revealDelayRef.current === 0) {
+          forceHudPush = true;
+        }
+      } else if (countdownRef.current > 0) {
         const currentStep = Math.ceil(countdownRef.current);
         if (currentStep !== lastCountdownStepRef.current) {
           lastCountdownStepRef.current = currentStep;
@@ -487,13 +684,34 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     prevDefPosRef.current.x = d.x;
     prevDefPosRef.current.z = d.z;
 
+    // Compute smooth fighter landing drop-in & scale settle during Arena Reveal
+    let arrivalDropY = 0;
+    let arrivalScale = 1;
+    if (revealStartRef.current !== null) {
+      const reveal = sampleArenaReveal(revealStartRef.current, performance.now());
+      if (!reveal.isComplete) {
+        const arrEased = easeOutCubic(reveal.arrivalT);
+        arrivalDropY = (1 - arrEased) * 3.1;
+        // Subtle scale-in + crisp touchdown settle bounce
+        const settleBounce =
+          reveal.arrivalT > 0.72
+            ? Math.sin(((reveal.arrivalT - 0.72) / 0.28) * Math.PI) * 0.06
+            : 0;
+        arrivalScale = 0.72 + arrEased * 0.28 + settleBounce;
+      } else {
+        revealStartRef.current = null;
+      }
+    }
+
     if (attackerMeshRef.current) {
-      attackerMeshRef.current.position.set(a.x, a.hp <= 0 ? -0.35 : 0, a.z);
+      attackerMeshRef.current.position.set(a.x, a.hp <= 0 ? -0.35 : arrivalDropY, a.z);
+      attackerMeshRef.current.scale.set(arrivalScale, arrivalScale, arrivalScale);
       attackerMeshRef.current.rotation.y = Math.atan2(a.facingX, a.facingZ);
       attackerMeshRef.current.rotation.x = a.hp <= 0 ? Math.PI / 2 : 0;
     }
     if (defenderMeshRef.current) {
-      defenderMeshRef.current.position.set(d.x, d.hp <= 0 ? -0.35 : 0, d.z);
+      defenderMeshRef.current.position.set(d.x, d.hp <= 0 ? -0.35 : arrivalDropY, d.z);
+      defenderMeshRef.current.scale.set(arrivalScale, arrivalScale, arrivalScale);
       defenderMeshRef.current.rotation.y = Math.atan2(d.facingX, d.facingZ);
       defenderMeshRef.current.rotation.x = d.hp <= 0 ? Math.PI / 2 : 0;
     }
@@ -537,6 +755,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         elapsed: sim.elapsed,
         paused: sim.paused,
         outcome: sim.outcome,
+        isRevealing: revealDelayRef.current > 0,
         countdownRemaining: countdownRef.current,
         showFightBanner: fightBannerTimerRef.current > 0,
         suddenDeathEnabled: sim.suddenDeathEnabled,
@@ -689,6 +908,17 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
       {/* Cached Projectiles, AoE Rings, Slashes & Single-Draw-Call Instanced Sparks */}
       <ProjectilesAndVFX combatRef={combatRef} />
+
+      {/* Post-Portal Fighter Landing Light Beams & Touchdown Runes */}
+      <ArenaArrivalVFX
+        attackerX={sim.attacker.x}
+        attackerZ={sim.attacker.z}
+        attackerSide={sim.attacker.side}
+        defenderX={sim.defender.x}
+        defenderZ={sim.defender.z}
+        defenderSide={sim.defender.side}
+        revealStartRef={revealStartRef}
+      />
 
       {/* Attacker 3D Fighter (Zero React Re-Renders via combatAnimRef!) */}
       <group ref={attackerMeshRef} position={[sim.attacker.x, 0, sim.attacker.z]}>

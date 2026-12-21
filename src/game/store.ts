@@ -268,6 +268,7 @@ export interface ArchonStore {
   // Combat & Victory
   combatSetup: CombatSetup | null;
   combatTransition: CombatTransitionState | null;
+  arenaRevealStartedAt: number | null;
   lastCombatOutcome: CombatOutcome | null;
   victory: VictoryState | null;
   logs: GameLogEntry[];
@@ -323,6 +324,7 @@ export interface ArchonStore {
 
   // Actions — Combat Flow
   enterCombatFromTransition: () => void;
+  clearArenaReveal: () => void;
   resolveCombat: (outcome: CombatOutcome) => void;
 
   // Helpers
@@ -496,6 +498,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       moveAnimation: partialUpdates.moveAnimation ?? null,
       combatSetup: null,
       combatTransition: null,
+      arenaRevealStartedAt: null,
       phase: victory ? 'gameover' : 'board',
       canResumeGame: false,
       resumePhase: null,
@@ -566,6 +569,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     combatSetup: null,
     combatTransition: null,
+    arenaRevealStartedAt: null,
     lastCombatOutcome: null,
     victory: null,
     logs: [],
@@ -621,6 +625,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         turnBannerPeak: null,
         combatSetup: null,
         combatTransition: null,
+        arenaRevealStartedAt: null,
         lastCombatOutcome: null,
         victory: null,
         logs: [
@@ -645,6 +650,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           phase: targetPhase,
           canResumeGame: false,
           resumePhase: null,
+          arenaRevealStartedAt: null,
           rulesOpen: false,
           gameOptionsOpen: false,
           settingsOpen: false,
@@ -671,6 +677,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           moveAnimation: null,
           combatSetup: isResumableCombat ? state.combatSetup : null,
           combatTransition: null,
+          arenaRevealStartedAt: null,
           aiThinking: false,
         };
       }),
@@ -1495,7 +1502,18 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
 
     enterCombatFromTransition: () => {
       if (get().phase === 'transition' && get().combatSetup) {
-        set({ phase: 'combat', combatTransition: null, moveAnimation: null });
+        set({
+          phase: 'combat',
+          combatTransition: null,
+          moveAnimation: null,
+          arenaRevealStartedAt: performance.now(),
+        });
+      }
+    },
+
+    clearArenaReveal: () => {
+      if (get().arenaRevealStartedAt !== null) {
+        set({ arenaRevealStartedAt: null });
       }
     },
 

@@ -583,3 +583,105 @@
 .fight-callout-pop {
   animation: fight-callout-pop 550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* Smooth VS -> Arcane Portal Closing & Arena HUD Entrance animations */
+@keyframes vs-portal-pull-center {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  65% {
+    opacity: 0.72;
+    transform: scale(0.76);
+    filter: brightness(1.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.32);
+    filter: brightness(2.4);
+  }
+}
+
+@keyframes vs-banner-exit-up {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.92);
+  }
+}
+
+@keyframes vs-nameplates-exit-down {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(26px) scale(0.92);
+  }
+}
+
+@keyframes combat-hud-enter-top {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes combat-hud-enter-bottom {
+  0% {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes combat-countdown-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.vs-portal-pull-center {
+  animation: vs-portal-pull-center 340ms cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
+}
+
+.vs-banner-exit-up {
+  animation: vs-banner-exit-up 260ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.vs-nameplates-exit-down {
+  animation: vs-nameplates-exit-down 260ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.combat-hud-enter-top {
+  animation: combat-hud-enter-top 480ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
+.combat-hud-enter-bottom {
+  animation: combat-hud-enter-bottom 480ms cubic-bezier(0.22, 1, 0.36, 1) 280ms both;
+}
+
+.combat-countdown-pop {
+  animation: combat-countdown-pop 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

@@ -61,12 +61,16 @@ import { hashPassphrase, sha256Hex, verifySplashPassphrase } from '../auth';
 import { AudioTrackLike, DEFAULT_MUSIC_VOLUME, MusicController } from '../../audio/music';
 import { DEFAULT_SOUND_VOLUME, soundManager } from '../../audio/sound';
 import {
+  ARENA_REVEAL_HOLD_MS,
+  ARENA_REVEAL_OPEN_MS,
+  ARENA_REVEAL_TOTAL_MS,
   ASCEND_DURATION_MS,
   CLASH_HOLD_MS,
   COMBAT_DUEL_LIFT_Y,
   COMBAT_DUEL_SEPARATION_X,
   computeTransitionFighterPose3D,
   createCombatTransitionState,
+  sampleArenaReveal,
   sampleCombatTransition,
   SUMMON_APPROACH_MS,
 } from '../combatTransition';
@@ -1794,6 +1798,75 @@ describe('Cinematic Combat Intro ("VS" Showdown) Transition', () => {
     // 5. SoundManager ascend & sword clash methods are safe in headless test environment
     expect(() => soundManager.playCombatAscend()).not.toThrow();
     expect(() => soundManager.playSwordClash()).not.toThrow();
+  });
+
+  it('samples post-swap Arcane Portal Arena Reveal stages monotonically and manages store lifecycle cleanly', () => {
+    const startMs = 2000;
+    expect(ARENA_REVEAL_TOTAL_MS).toBe(ARENA_REVEAL_HOLD_MS + ARENA_REVEAL_OPEN_MS);
+
+    // 1. Covered Hold stage (0 .. ARENA_REVEAL_HOLD_MS - 1): screen remains sealed
+    const sHoldStart = sampleArenaReveal(startMs, startMs);
+    expect(sHoldStart.stage).toBe('hold');
+    expect(sHoldStart.holdT).toBe(0);
+    expect(sHoldStart.openT).toBe(0);
+    expect(sHoldStart.irisProgress).toBe(0);
+    expect(sHoldStart.arrivalT).toBe(0);
+    expect(sHoldStart.isComplete).toBe(false);
+
+    const sHoldMid = sampleArenaReveal(startMs, startMs + ARENA_REVEAL_HOLD_MS / 2);
+    expect(sHoldMid.stage).toBe('hold');
+    expect(sHoldMid.holdT).toBeCloseTo(0.5, 2);
+    expect(sHoldMid.irisProgress).toBe(0);
+
+    // 2. Opening Iris stage: monotonic iris expansion & fighter arrival
+    const sOpenEarly = sampleArenaReveal(startMs, startMs + ARENA_REVEAL_HOLD_MS + 150);
+    const sOpenMid = sampleArenaReveal(startMs, startMs + ARENA_REVEAL_HOLD_MS + ARENA_REVEAL_OPEN_MS / 2);
+    const sOpenLate = sampleArenaReveal(startMs, startMs + ARENA_REVEAL_TOTAL_MS - 40);
+
+    expect(sOpenEarly.stage).toBe('open');
+    expect(sOpenMid.stage).toBe('open');
+    expect(sOpenLate.stage).toBe('open');
+    expect(sOpenEarly.irisProgress).toBeGreaterThan(0);
+    expect(sOpenMid.irisProgress).toBeGreaterThan(sOpenEarly.irisProgress);
+    expect(sOpenLate.irisProgress).toBeGreaterThan(sOpenMid.irisProgress);
+    expect(sOpenMid.arrivalT).toBeGreaterThan(0);
+    expect(sOpenLate.arrivalT).toBe(1);
+    expect(sOpenLate.isComplete).toBe(false);
+
+    // 3. Complete stage
+    const sDone = sampleArenaReveal(startMs, startMs + ARENA_REVEAL_TOTAL_MS + 10);
+    expect(sDone.stage).toBe('done');
+    expect(sDone.irisProgress).toBe(1);
+    expect(sDone.openEased).toBe(1);
+    expect(sDone.arrivalT).toBe(1);
+    expect(sDone.isComplete).toBe(true);
+
+    // 4. Store lifecycle: enterCombatFromTransition sets arenaRevealStartedAt; clear/menu/resume/resolve clear it
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    const pieces = useArchonStore.getState().pieces.map((p) => {
+      if (p.id === 'knight_1') return { ...p, col: 4, row: 4, alive: true };
+      if (p.id === 'goblin_1') return { ...p, col: 5, row: 4, alive: true };
+      return p;
+    });
+    useArchonStore.setState({ pieces, currentTurn: 'light', phase: 'board' });
+    useArchonStore.getState().executeMove('knight_1', 5, 4);
+    expect(useArchonStore.getState().arenaRevealStartedAt).toBeNull();
+
+    useArchonStore.getState().enterCombatFromTransition();
+    expect(useArchonStore.getState().phase).toBe('combat');
+    expect(typeof useArchonStore.getState().arenaRevealStartedAt).toBe('number');
+
+    // Returning to menu & resuming combat must NOT replay the portal reveal
+    useArchonStore.getState().returnToMenu();
+    expect(useArchonStore.getState().arenaRevealStartedAt).toBeNull();
+    useArchonStore.getState().resumeGame();
+    expect(useArchonStore.getState().phase).toBe('combat');
+    expect(useArchonStore.getState().arenaRevealStartedAt).toBeNull();
+
+    // Re-entering reveal and clearing explicitly works cleanly
+    useArchonStore.setState({ arenaRevealStartedAt: 12345 });
+    useArchonStore.getState().clearArenaReveal();
+    expect(useArchonStore.getState().arenaRevealStartedAt).toBeNull();
   });
 });
 

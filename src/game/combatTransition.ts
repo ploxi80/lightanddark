@@ -10,13 +10,30 @@ import {
 export const ASCEND_DURATION_MS = 580;
 export const CLASH_HOLD_MS = 1050;
 export const SUMMON_APPROACH_MS = 260;
-export const ARENA_FLASH_MS = 210;
+export const ARENA_FLASH_MS = 380;
+
+export const ARENA_REVEAL_HOLD_MS = 120;
+export const ARENA_REVEAL_OPEN_MS = 780;
+export const ARENA_REVEAL_TOTAL_MS = ARENA_REVEAL_HOLD_MS + ARENA_REVEAL_OPEN_MS;
+export const ARENA_COUNTDOWN_DELAY_SEC = 0.85;
 
 export const COMBAT_DUEL_SEPARATION_X = 1.15;
 export const COMBAT_DUEL_APPROACH_OFFSET_X = 0.48;
 export const COMBAT_DUEL_LIFT_Y = 1.45;
 
 export type CombatTransitionStage = 'approach' | 'ascend' | 'clash';
+export type ArenaRevealStage = 'hold' | 'open' | 'done';
+
+export interface ArenaRevealSample {
+  elapsedMs: number;
+  stage: ArenaRevealStage;
+  holdT: number; // 0..1 while portal stays 100% sealed over arena mount
+  openT: number; // 0..1 linear during iris open
+  openEased: number; // 0..1 easeOutCubic for camera swoop & zoom-out
+  irisProgress: number; // 0..1 easeInOutCubic for expanding circular portal hole
+  arrivalT: number; // 0..1 for fighter landing beam + drop-in on spawn runes
+  isComplete: boolean;
+}
 
 export interface CombatTransitionSample {
   elapsedMs: number;
@@ -48,6 +65,57 @@ export function easeOutCubic(t: number): number {
 export function easeInOutQuad(t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
   return clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
+}
+
+export function easeInOutCubic(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return clamped < 0.5
+    ? 4 * clamped * clamped * clamped
+    : 1 - Math.pow(-2 * clamped + 2, 3) / 2;
+}
+
+/**
+ * Samples the post-swap Arena Reveal sequence (covered hold -> expanding arcane iris -> done).
+ * Synchronizes the SVG portal iris, 3D camera swoop, 2D zoom-out, and fighter arrival beams.
+ */
+export function sampleArenaReveal(startedAtMs: number, nowMs: number): ArenaRevealSample {
+  const elapsedMs = Math.max(0, nowMs - startedAtMs);
+  const holdT =
+    ARENA_REVEAL_HOLD_MS > 0
+      ? Math.max(0, Math.min(1, elapsedMs / ARENA_REVEAL_HOLD_MS))
+      : 1;
+
+  const openT =
+    elapsedMs <= ARENA_REVEAL_HOLD_MS
+      ? 0
+      : Math.max(
+          0,
+          Math.min(1, (elapsedMs - ARENA_REVEAL_HOLD_MS) / Math.max(1, ARENA_REVEAL_OPEN_MS))
+        );
+
+  let stage: ArenaRevealStage;
+  if (elapsedMs < ARENA_REVEAL_HOLD_MS) {
+    stage = 'hold';
+  } else if (elapsedMs < ARENA_REVEAL_TOTAL_MS) {
+    stage = 'open';
+  } else {
+    stage = 'done';
+  }
+
+  // Fighters descend & materialize cleanly as the iris crosses their spawn runes (openT 0.08 -> 0.88)
+  const rawArrival = (openT - 0.08) / 0.8;
+  const arrivalT = Math.max(0, Math.min(1, rawArrival));
+
+  return {
+    elapsedMs,
+    stage,
+    holdT,
+    openT,
+    openEased: easeOutCubic(openT),
+    irisProgress: easeInOutCubic(openT),
+    arrivalT,
+    isComplete: elapsedMs >= ARENA_REVEAL_TOTAL_MS,
+  };
 }
 
 /**

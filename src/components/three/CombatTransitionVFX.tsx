@@ -290,18 +290,20 @@ export const CombatTransitionVFX: React.FC = () => {
           : Math.max(0.15, 0.8 - sample.clashT * 0.45);
     }
 
-    // Central ascension column
+    // Central ascension column (intensifies into swirling portal core during final portal close)
     if (pillarRef.current) {
+      const portalPull = sample.flashT;
       const rise = sample.stage === 'approach' ? sample.approachT * 0.25 : 0.25 + sample.ascendEased * 0.95;
+      const radiusScale = 0.85 + sample.ascendEased * 0.45 + portalPull * 0.65;
       pillarRef.current.position.set(tx, rise * 1.65, tz);
-      pillarRef.current.scale.set(0.85 + sample.ascendEased * 0.45, Math.max(0.1, rise), 0.85 + sample.ascendEased * 0.45);
-      pillarRef.current.rotation.y = t * 1.4;
+      pillarRef.current.scale.set(radiusScale, Math.max(0.1, rise + portalPull * 0.35), radiusScale);
+      pillarRef.current.rotation.y = t * (1.4 + portalPull * 5.2);
       resources.pillarMat.opacity =
         sample.stage === 'approach'
           ? sample.approachT * 0.14
           : sample.stage === 'ascend'
           ? 0.16 + sample.ascendEased * 0.18
-          : Math.max(0.06, 0.28 - sample.clashT * 0.18);
+          : Math.min(0.65, Math.max(0.08, 0.28 - sample.clashT * 0.18) + portalPull * 0.55);
     }
 
     // Left & Right floating fighter aura rings & beams
@@ -369,24 +371,32 @@ export const CombatTransitionVFX: React.FC = () => {
       clashLightRef.current.position.set(tx, clashCenterY, tz + 0.7);
       if (sample.stage === 'clash') {
         const burst = Math.max(0, 1 - sample.clashT / 0.35);
-        clashLightRef.current.intensity = burst * 7.5 + 0.8;
+        const portalBloom = sample.flashT * 8.5;
+        clashLightRef.current.intensity = burst * 7.5 + 0.8 + portalBloom;
       } else {
         clashLightRef.current.intensity = sample.ascendEased * 1.4;
       }
     }
 
-    // Update spiraling / bursting spark particles
+    // Update spiraling / bursting spark particles (drawn back into swirling portal core on close)
     if (sparkPointsRef.current) {
       const posAttr = resources.sparkGeo.getAttribute('position') as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
+      const portalPull = sample.flashT;
       for (let i = 0; i < sparkSeeds.length; i++) {
         const seed = sparkSeeds[i];
         if (sample.stage === 'clash') {
           const burstT = Math.min(1, sample.clashT * 1.45);
           const damp = 1 - Math.pow(1 - burstT, 2.2);
-          arr[i * 3] = tx + seed.burstX * damp * 1.45;
-          arr[i * 3 + 1] = clashCenterY + seed.burstY * damp * 1.35 + burstT * 0.25;
-          arr[i * 3 + 2] = tz + seed.burstZ * damp * 1.2;
+          const pullScale = 1 - portalPull * 0.88;
+          const swirlAng = portalPull * (4.5 + seed.speed * 1.2);
+          const cosA = Math.cos(swirlAng);
+          const sinA = Math.sin(swirlAng);
+          const bx = seed.burstX * damp * 1.45 * pullScale;
+          const bz = seed.burstZ * damp * 1.2 * pullScale;
+          arr[i * 3] = tx + bx * cosA - bz * sinA;
+          arr[i * 3 + 1] = clashCenterY + (seed.burstY * damp * 1.35 + burstT * 0.25) * pullScale;
+          arr[i * 3 + 2] = tz + bx * sinA + bz * cosA;
         } else {
           const swirlAngle = seed.angle + t * seed.speed * (sample.stage === 'ascend' ? 2.2 : 1.0);
           const rad = seed.radius * (0.65 + sample.ascendEased * 0.95);
@@ -398,7 +408,9 @@ export const CombatTransitionVFX: React.FC = () => {
       }
       posAttr.needsUpdate = true;
       resources.sparkMat.opacity =
-        sample.stage === 'clash' ? Math.max(0.15, 1 - sample.clashT * 0.7) : 0.45 + sample.ascendEased * 0.5;
+        sample.stage === 'clash'
+          ? Math.min(1, Math.max(0.15, 1 - sample.clashT * 0.7) + portalPull * 0.75)
+          : 0.45 + sample.ascendEased * 0.5;
     }
   });
 

@@ -56,9 +56,10 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
     : { part: attacker, def: attDef, eff: attEffDef, hp: attHp, cd: attCd, invuln: attInvuln };
 
   const outcome = snapshot?.outcome;
+  const isRevealing = snapshot ? snapshot.isRevealing : true;
   const countdownRemaining = snapshot ? snapshot.countdownRemaining : 3;
-  const countdownNum = countdownRemaining > 0 ? Math.ceil(countdownRemaining) : 0;
-  const showFightBanner = Boolean(snapshot?.showFightBanner);
+  const countdownNum = !isRevealing && countdownRemaining > 0 ? Math.ceil(countdownRemaining) : 0;
+  const showFightBanner = !isRevealing && Boolean(snapshot?.showFightBanner);
   const suddenDeathEnabled = snapshot?.suddenDeathEnabled ?? false;
   const suddenDeathActive = Boolean(snapshot?.suddenDeathActive);
   const suddenDeathProgress = snapshot?.suddenDeathProgress ?? 0;
@@ -96,7 +97,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
 
       <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4">
         {/* Top Dual Combat Health Bars */}
-        <div className="relative flex flex-col gap-2">
+        <div className="combat-hud-enter-top relative flex flex-col gap-2">
         <div className="flex items-start justify-between gap-3">
           {/* LEFT (Light / Light-controlled Elemental) */}
           <div className="pointer-events-auto flex-1 max-w-md panel-light rounded-2xl p-3">
@@ -277,7 +278,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
       </div>
 
       {/* Center Countdown / Fight / KO / Pause Banner */}
-      {!paused && !outcome && countdownNum > 0 && (
+      {!paused && !outcome && !isRevealing && countdownNum > 0 && (
         <div className="pointer-events-none self-center flex flex-col items-center gap-2">
           <div className="panel-glass border-amber-400/50 rounded-2xl px-6 py-2 text-xs sm:text-sm font-display font-bold tracking-wider text-amber-200 uppercase shadow-xl">
             {leftData.def.name} <span className="text-slate-400 mx-1.5">vs.</span>{' '}
@@ -285,7 +286,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
           </div>
           <div
             key={countdownNum}
-            className="w-28 h-28 rounded-full panel-glass border-2 border-amber-300/75 flex items-center justify-center shadow-2xl animate-pulse"
+            className="combat-countdown-pop w-28 h-28 rounded-full panel-glass border-2 border-amber-300/75 flex items-center justify-center shadow-2xl"
           >
             <span className="font-display text-6xl font-black text-amber-200 drop-shadow-[0_0_18px_rgba(251,191,36,0.75)]">
               {countdownNum}
@@ -322,7 +323,7 @@ export const CombatHUD: React.FC<CombatHUDProps> = ({
       )}
 
       {/* Bottom Controls Legend (Keyboard + Mouse + Dual Gamepad) */}
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="combat-hud-enter-bottom flex flex-wrap items-center justify-center gap-2">
         <div className="panel-glass rounded-xl px-4 py-2 text-[11px] text-slate-200 flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
           {gameMode === '2p_local' ? (
             <>

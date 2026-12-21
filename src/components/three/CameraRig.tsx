@@ -6,7 +6,12 @@ import * as THREE from 'three';
 import { useArchonStore } from '../../game/store';
 import { virtualCursorRuntime } from '../../game/gamepad';
 import { CameraPreset } from '../../game/types';
-import { COMBAT_DUEL_LIFT_Y, sampleCombatTransition } from '../../game/combatTransition';
+import {
+  COMBAT_DUEL_LIFT_Y,
+  easeInOutQuad,
+  sampleArenaReveal,
+  sampleCombatTransition,
+} from '../../game/combatTransition';
 import { boardToWorld } from './BoardTile';
 
 const MIN_DISTANCE = 6.5;
@@ -27,6 +32,8 @@ const PRESET_POSITIONS: Record<CameraPreset, THREE.Vector3> = {
 const BOARD_ORIGIN = new THREE.Vector3(0, 0, 0);
 const COMBAT_CAM_POS = new THREE.Vector3(0, 21.2, 16.0);
 const COMBAT_CAM_TARGET = new THREE.Vector3(0, 0, 1.35);
+const COMBAT_INTRO_START_POS = new THREE.Vector3(0, 29.2, 22.8);
+const COMBAT_INTRO_START_TARGET = new THREE.Vector3(0, 0.4, 0.2);
 
 interface CameraRigProps {
   shakeRef?: React.MutableRefObject<number>;
@@ -41,6 +48,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
   const cameraPresetTrigger = useArchonStore((s) => s.cameraPresetTrigger);
   const combatSetup = useArchonStore((s) => s.combatSetup);
   const combatTransition = useArchonStore((s) => s.combatTransition);
+  const arenaRevealStartedAt = useArchonStore((s) => s.arenaRevealStartedAt);
 
   const isLerpingPreset = useRef(false);
   const targetVec = useRef(new THREE.Vector3());
@@ -63,16 +71,21 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
     }
   }, [cameraPreset, cameraPresetTrigger, phase]);
 
-  // Snap combat camera cleanly when entering combat & seed lookAt target on transition entry
+  // Seed combat camera (elevated swoop start on fresh reveal, direct snap on resume) & transition lookAt
   useEffect(() => {
     if (phase === 'combat') {
-      camera.position.copy(COMBAT_CAM_POS);
-      camera.lookAt(COMBAT_CAM_TARGET);
+      if (arenaRevealStartedAt !== null) {
+        camera.position.copy(COMBAT_INTRO_START_POS);
+        camera.lookAt(COMBAT_INTRO_START_TARGET);
+      } else {
+        camera.position.copy(COMBAT_CAM_POS);
+        camera.lookAt(COMBAT_CAM_TARGET);
+      }
     } else if (phase === 'transition' && combatSetup) {
       const [tx, , tz] = boardToWorld(combatSetup.tile.col, combatSetup.tile.row);
       lookAtVec.current.set(tx, 0.55, tz);
     }
-  }, [phase, camera, combatSetup]);
+  }, [phase, camera, combatSetup, arenaRevealStartedAt]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -100,13 +113,14 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
           return;
         }
 
+        const portalDive = sample.stage === 'clash' ? easeInOutQuad(sample.flashT) : 0;
         const dollyZ =
           sample.stage === 'clash'
-            ? (4.45 - sample.clashT * 0.52) * aspectPad
+            ? (4.45 - sample.clashT * 0.52 - portalDive * 1.65) * aspectPad
             : (5.4 - sample.ascendEased * 0.95) * aspectPad;
         const desiredY =
           sample.stage === 'clash'
-            ? 2.32
+            ? 2.32 - portalDive * 0.32
             : THREE.MathUtils.lerp(3.5, 2.32, sample.ascendEased);
 
         let shakeX = 0;
@@ -118,11 +132,11 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
         }
 
         const desired = targetVec.current.set(tx + shakeX, desiredY + shakeY, tz + dollyZ);
-        camera.position.lerp(desired, Math.min(1, dt * 6.8));
+        camera.position.lerp(desired, Math.min(1, dt * (portalDive > 0 ? 11.5 : 6.8)));
 
         const targetLookY =
           sample.stage === 'clash'
-            ? COMBAT_DUEL_LIFT_Y + 0.46
+            ? COMBAT_DUEL_LIFT_Y + 0.46 + portalDive * 0.1
             : THREE.MathUtils.lerp(0.55, COMBAT_DUEL_LIFT_Y + 0.46, sample.ascendEased);
         lookAtVec.current.set(tx, targetLookY, tz);
         camera.lookAt(lookAtVec.current);
@@ -136,6 +150,18 @@ export const CameraRig: React.FC<CameraRigProps> = ({ shakeRef }) => {
     }
 
     if (phase === 'combat') {
+      const revealStart = useArchonStore.getState().arenaRevealStartedAt;
+      if (revealStart !== null) {
+        const reveal = sampleArenaReveal(revealStart, performance.now());
+        if (!reveal.isComplete) {
+          const p = reveal.openEased;
+          camera.position.lerpVectors(COMBAT_INTRO_START_POS, COMBAT_CAM_POS, p);
+          lookAtVec.current.lerpVectors(COMBAT_INTRO_START_TARGET, COMBAT_CAM_TARGET, p);
+          camera.lookAt(lookAtVec.current);
+          return;
+        }
+      }
+
       const shake = shakeRef ? shakeRef.current : 0;
       if (shakeRef && shakeRef.current > 0) {
         shakeRef.current = Math.max(0, shakeRef.current - dt * 2.8);
