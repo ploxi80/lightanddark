@@ -11,6 +11,7 @@ import { PieceFigure } from './PieceModels';
 import { CombatTransitionVFX } from './CombatTransitionVFX';
 import { getBoardFrameMeshes } from './arenaGeometryCache';
 import { getCoordinateStripTexture } from './textures';
+import { prewarmCombatants3D, scheduleArenaCacheWarmup } from './warmup3D';
 
 const BOARD_RAYCAST_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const PIECE_HIT_HALF_XZ = 0.42;
@@ -789,6 +790,8 @@ const BoardFrame: React.FC = React.memo(() => {
 export const BoardScene: React.FC = () => {
   // Narrow Zustand selectors — NO hoveredTile/gamepadCursor subscription here!
   const pieces = useArchonStore((s) => s.pieces);
+  const phase = useArchonStore((s) => s.phase);
+  const combatSetup = useArchonStore((s) => s.combatSetup);
   const luminancePhase = useArchonStore((s) => s.luminancePhase);
   const homePpDrain = useArchonStore((s) => s.homePpDrain);
   const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
@@ -799,6 +802,18 @@ export const BoardScene: React.FC = () => {
 
   const piecesGroupRef = useRef<THREE.Group>(null);
   const tilesPickGroupRef = useRef<THREE.Group>(null);
+
+  // Quietly prewarm Arena biome/trap/texture caches during idle board frames (eliminates first-combat hitch!)
+  useEffect(() => scheduleArenaCacheWarmup(), []);
+
+  // Prebuild the two combatants' animated arena prototypes & projectiles during the VS transition
+  useEffect(() => {
+    if (phase !== 'transition' || !combatSetup) return;
+    const timer = window.setTimeout(() => {
+      prewarmCombatants3D(combatSetup);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [phase, combatSetup]);
 
   // Stable callbacks preserve React.memo across all 36 AnimatedBoardPiece instances
   const handleHover = useCallback(

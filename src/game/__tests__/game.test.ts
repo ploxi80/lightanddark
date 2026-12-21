@@ -11,6 +11,7 @@ import {
   resolveActiveGamepadSlot,
 } from '../gamepad';
 import { getTaperedTubeGeo } from '../../components/three/models/geometryUtils';
+import { prewarmCombatants3D } from '../../components/three/warmup3D';
 import {
   pickBoardTileFromRay,
   resolveBoardTileFromIntersections,
@@ -2484,5 +2485,44 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('prewarms arena fighter prototypes and projectile prototypes cleanly during transition', () => {
+    const setup: CombatSetup = {
+      tile: { col: 4, row: 4 },
+      tileLabel: 'E5',
+      tileLuminance: 2,
+      attacker: {
+        pieceId: 'dark_shapeshifter',
+        unitId: 'shapeshifter',
+        side: 'dark',
+        originalFaction: 'dark',
+        copiedUnitId: 'wizard',
+        startHp: 14,
+        maxHp: 17,
+        colorBonus: 3,
+        isElemental: false,
+      },
+      defender: {
+        pieceId: 'light_wizard',
+        unitId: 'wizard',
+        side: 'light',
+        originalFaction: 'light',
+        startHp: 12,
+        maxHp: 17,
+        colorBonus: 4,
+        isElemental: false,
+      },
+    };
+
+    expect(() => prewarmCombatants3D(setup)).not.toThrow();
+    // Subsequent prototype lookups must return the exact prewarmed cached references
+    const cachedShapeshifter = getPiecePrototype('wizard', true, false);
+    const cachedWizard = getPiecePrototype('wizard', false, false);
+    const cachedFireball = getProjectilePrototype('fireball');
+    prewarmCombatants3D(setup);
+    expect(getPiecePrototype('wizard', true, false)).toBe(cachedShapeshifter);
+    expect(getPiecePrototype('wizard', false, false)).toBe(cachedWizard);
+    expect(getProjectilePrototype('fireball')).toBe(cachedFireball);
   });
 });

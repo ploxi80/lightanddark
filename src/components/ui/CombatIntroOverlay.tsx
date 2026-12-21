@@ -3,6 +3,7 @@ import { useArchonStore } from '../../game/store';
 import { getUnitDef } from '../../game/units';
 import {
   ARENA_FLASH_MS,
+  ARENA_REVEAL_HOLD_MS,
   CombatTransitionStage,
   easeInOutQuad,
   easeOutCubic,
@@ -298,6 +299,8 @@ export const CombatIntroOverlay: React.FC = () => {
     }
 
     let rafId = 0;
+    let revealFrameCount = 0;
+    let revealOpenAnchorMs: number | null = null;
 
     const tick = () => {
       const now = performance.now();
@@ -358,7 +361,44 @@ export const CombatIntroOverlay: React.FC = () => {
       }
 
       if (isReveal && arenaRevealStartedAt !== null) {
-        const reveal = sampleArenaReveal(arenaRevealStartedAt, now);
+        revealFrameCount += 1;
+
+        // Guarantee at least 2 rendered frames after Arena mount before opening the iris
+        // so any first-time GPU shader compile completes 100% invisibly behind the sealed portal!
+        if (revealFrameCount <= 2) {
+          const h = Math.min(1, Math.max(0, (now - arenaRevealStartedAt) / Math.max(1, ARENA_REVEAL_HOLD_MS)));
+          veil.setAttribute('opacity', '1');
+          hole.setAttribute('r', '0');
+          const pulseScale = 0.92 + h * 0.14;
+          outerRune.setAttribute(
+            'transform',
+            `translate(500 500) rotate(${(110 + h * 42).toFixed(1)}) scale(${pulseScale.toFixed(3)})`
+          );
+          outerRune.setAttribute('opacity', '0.96');
+          innerRune.setAttribute(
+            'transform',
+            `translate(500 500) rotate(${(-155 - h * 58).toFixed(1)}) scale(${(pulseScale * 0.88).toFixed(3)})`
+          );
+          innerRune.setAttribute('opacity', '0.9');
+          bloom.setAttribute('r', (270 + h * 45).toFixed(1));
+          bloom.setAttribute('opacity', (0.94 + h * 0.06).toFixed(3));
+          rimOuter.setAttribute('opacity', '0');
+          rimCore.setAttribute('opacity', '0');
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+
+        if (revealOpenAnchorMs === null) {
+          // If the first 2 frames stalled beyond ARENA_REVEAL_HOLD_MS (first-time GPU compile),
+          // re-anchor the iris opening so it still plays smoothly from openT = 0 without jumping!
+          const elapsedSinceStart = now - arenaRevealStartedAt;
+          revealOpenAnchorMs =
+            elapsedSinceStart > ARENA_REVEAL_HOLD_MS + 40
+              ? now - ARENA_REVEAL_HOLD_MS
+              : arenaRevealStartedAt;
+        }
+
+        const reveal = sampleArenaReveal(revealOpenAnchorMs, now);
 
         if (reveal.stage === 'hold') {
           // 100% opaque seal while Arena mounts & warms up shaders (zero visible hitch!)

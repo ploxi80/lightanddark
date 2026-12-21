@@ -236,6 +236,14 @@ export const CombatTransitionVFX: React.FC = () => {
     };
   }, [resources]);
 
+  useEffect(() => {
+    if (!active) {
+      if (leftLightRef.current) leftLightRef.current.intensity = 0;
+      if (rightLightRef.current) rightLightRef.current.intensity = 0;
+      if (clashLightRef.current) clashLightRef.current.intensity = 0;
+    }
+  }, [active]);
+
   useFrame((state) => {
     if (!active) return;
     const st = useArchonStore.getState();
@@ -414,10 +422,10 @@ export const CombatTransitionVFX: React.FC = () => {
     }
   });
 
-  if (!active || !combatSetup) return null;
-
+  // Keep group & 3 pointLights permanently mounted (visible={false}, intensity=0 when idle)
+  // so NUM_POINT_LIGHTS stays constant and the first attack NEVER triggers a WebGL shader recompile!
   return (
-    <group>
+    <group visible={active}>
       {/* Contested tile ground pulse ring */}
       <mesh
         ref={groundRingRef}
@@ -494,9 +502,9 @@ export const CombatTransitionVFX: React.FC = () => {
         dispose={null}
       />
 
-      {/* Dynamic dramatic lights */}
-      <pointLight ref={leftLightRef} color={leftColor} intensity={1.5} distance={6.5} decay={2} />
-      <pointLight ref={rightLightRef} color={rightColor} intensity={1.5} distance={6.5} decay={2} />
+      {/* Permanently mounted dramatic lights (intensity=0 when idle -> 0 shader recompiles on first attack!) */}
+      <pointLight ref={leftLightRef} color={leftColor} intensity={0} distance={6.5} decay={2} />
+      <pointLight ref={rightLightRef} color={rightColor} intensity={0} distance={6.5} decay={2} />
       <pointLight ref={clashLightRef} color="#fffbeb" intensity={0} distance={9} decay={2} />
 
       {/* Spiraling / bursting energy sparks */}
@@ -508,7 +516,7 @@ export const CombatTransitionVFX: React.FC = () => {
       />
 
       {/* Temporary 3D Elemental miniature for Summon Elemental duels */}
-      {combatSetup.attacker.isElemental && (
+      {active && combatSetup?.attacker.isElemental && (
         <group ref={elementalGroupRef}>
           <PieceFigure
             unitId={combatSetup.attacker.unitId}
