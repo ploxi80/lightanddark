@@ -44,8 +44,8 @@ export const SpellPanel: React.FC = () => {
     if (spellTarget.spellId === 'teleport') {
       instruction =
         spellTarget.step === 1
-          ? 'Schritt 1/2: Wähle deine eigene Figur zum Teleportieren.'
-          : 'Schritt 2/2: Wähle ein beliebiges freies oder gegnerisches Zielfeld.';
+          ? 'Schritt 1/2: Wähle deine eigene Figur zum Teleportieren (nicht auf Power Point).'
+          : 'Schritt 2/2: Wähle ein beliebiges freies oder gegnerisches Zielfeld (keine Power Points).';
     } else if (spellTarget.spellId === 'exchange') {
       instruction =
         spellTarget.step === 1

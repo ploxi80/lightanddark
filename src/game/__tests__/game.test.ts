@@ -2578,4 +2578,51 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     // Previously this oscillated 20-30 times/sec; smooth ramps + steering damping keep flips <= 2
     expect(signFlipsX).toBeLessThanOrEqual(2);
   });
+
+  it('strictly forbids ALL targeted spells (including Teleport & Exchange) on every Power Point whether empty or occupied', () => {
+    const pieces = createInitialPieces();
+    // Wound Wizard on A5 (0,4) and a non-PP Knight, put a Dark unit on E5 (4,4), leave E1 (4,0) & E9 (4,8) empty
+    const wizard = pieces.find((p) => p.unitId === 'wizard')!;
+    const knight = pieces.find((p) => p.id === 'knight_1')!;
+    const goblin = pieces.find((p) => p.id === 'goblin_1')!;
+    wizard.wounds = 3;
+    knight.wounds = 3;
+    goblin.col = 4;
+    goblin.row = 4; // occupies E5 Power Point
+    // Move Wizard next to E1 to also verify Revive never targets a Power Point
+    wizard.col = 3;
+    wizard.row = 0;
+
+    const isAnyPp = (coords: ReadonlyArray<{ col: number; row: number }>) =>
+      coords.some((c) => POWER_POINTS.some((pp) => pp.col === c.col && pp.row === c.row));
+
+    // Restore a Light unit on A5 (0,4) so we have all 3 states simultaneously: Light-occupied PP (A5), Dark-occupied PP (E5, I5), Empty PP (E1, E9)
+    const archer = pieces.find((p) => p.unitId === 'archer')!;
+    archer.col = 0;
+    archer.row = 4;
+
+    expect(isAnyPp(getValidSpellTargets('teleport', 1, 'light', pieces, 2))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('teleport', 2, 'light', pieces, 2, knight.id))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('exchange', 1, 'light', pieces, 2))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('exchange', 2, 'light', pieces, 2, knight.id))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('heal', 1, 'light', pieces, 2))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('imprison', 1, 'light', pieces, 2))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('summon_elemental', 1, 'light', pieces, 2))).toBe(false);
+    expect(isAnyPp(getValidSpellTargets('revive', 2, 'light', pieces, 2))).toBe(false);
+
+    // Store executeAiSpell must reject Teleport onto an EMPTY Power Point (E1 = 4,0) AND Teleport FROM a Power Point (A5 = 0,4)!
+    useArchonStore.getState().startNewGame({ gameMode: '2p_local' });
+    useArchonStore.setState({ pieces, currentTurn: 'light', phase: 'board' });
+    useArchonStore.getState().executeAiSpell('teleport', {
+      firstPieceId: knight.id,
+      targetCoord: { col: 4, row: 0 }, // empty E1 Power Point
+    });
+    expect(useArchonStore.getState().spellsUsed.light.teleport).toBe(false);
+
+    useArchonStore.getState().executeAiSpell('teleport', {
+      firstPieceId: archer.id, // standing on A5 Power Point
+      targetCoord: { col: 3, row: 3 },
+    });
+    expect(useArchonStore.getState().spellsUsed.light.teleport).toBe(false);
+  });
 });

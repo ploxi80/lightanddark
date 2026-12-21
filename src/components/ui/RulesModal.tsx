@@ -87,7 +87,7 @@ export const RulesModal: React.FC = () => {
               <div className="p-3.5 rounded-xl bg-white/5 border border-white/10">
                 <h3 className="font-display font-bold text-amber-200 mb-1">Power Points & Wunden</h3>
                 <p className="text-slate-300 leading-relaxed">
-                  Figuren auf einem Power Point sind <strong>immun gegen gegnerische Zauber</strong> und heilen pro Cycle Turn <strong>+1 HP</strong>.
+                  Power Points sind <strong>immun gegen alle Zauber</strong> — kein Zauber kann auf ein Powerfeld gewirkt werden (weder frei noch besetzt). Figuren auf einem Power Point heilen pro Cycle Turn <strong>+1 HP</strong>.
                   Wunden bleiben zwischen Kämpfen bestehen (Ausnahme: <strong>Shapeshifter</strong> heilt nach jedem Kampf komplett!).
                 </p>
               </div>

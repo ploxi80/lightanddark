@@ -473,8 +473,8 @@ export function chooseBoardAiAction(
     }
   }
 
-  // Teleport: seize an open Power Point with a NON-PP ally (instant 5-PP win!)
-  // or strike an exposed high-value enemy NOT protected by a Power Point (strictly legal per Archon rules!)
+  // Teleport: NEVER targets any Power Point (empty or occupied) — use legally to flank adjacent
+  // to an unowned Power Point or strike an exposed high-value enemy OFF Power Points!
   if (checkSpell('teleport')) {
     const nonPpAllies = ownPieces
       .filter((p) => !p.imprisoned && !isPowerPoint(p.col, p.row))
@@ -492,41 +492,54 @@ export function chooseBoardAiAction(
         mover.id
       );
 
-      const emptyPps = validTeleportDests.filter(
-        (c) => isPowerPoint(c.col, c.row) && !getPieceAt(pieces, c.col, c.row)
-      );
-      if (emptyPps.length > 0) {
-        const bestPp = [...emptyPps].sort((a, b) => {
-          const scorePp = (coord: { col: number; row: number }) => {
-            const bonus = getColorBonus(
-              faction,
-              getTile(coord.col, coord.row),
-              luminancePhase,
-              homePpDrain
-            );
-            const threat = estimateCounterThreat(
-              mover,
-              coord.col,
-              coord.row,
-              enemyThreatMap,
-              luminancePhase,
-              homePpDrain
-            );
-            return bonus * 2 - threat * 28;
-          };
-          return scorePp(b) - scorePp(a);
-        })[0];
-        const isWin = ppCounts[faction] === 4;
-        candidates.push({
-          action: {
-            kind: 'spell',
-            spellId: 'teleport',
-            firstPieceId: mover.id,
-            targetCoord: bestPp,
-          },
-          score: isWin ? 1150 : 64 * spellWeight,
-          isInstantWin: isWin,
-        });
+      // Legal tactical flank: teleport a strong non-PP ally to an empty non-PP tile adjacent to an unowned Power Point
+      const unownedPps = POWER_POINTS.filter((pp) => {
+        const occ = getPieceAt(pieces, pp.col, pp.row);
+        return !occ || occ.faction !== faction;
+      });
+      const moverDist = (c: { col: number; row: number }, pp: { col: number; row: number }) =>
+        getUnitDef(mover.unitId).moveType === 'ground'
+          ? Math.abs(c.col - pp.col) + Math.abs(c.row - pp.row)
+          : Math.max(Math.abs(c.col - pp.col), Math.abs(c.row - pp.row));
+
+      if (unownedPps.length > 0 && unownedPps.every((pp) => moverDist(mover, pp) > 2)) {
+        const flankTiles = validTeleportDests.filter(
+          (c) =>
+            !getPieceAt(pieces, c.col, c.row) &&
+            !isPowerPoint(c.col, c.row) &&
+            unownedPps.some((pp) => moverDist(c, pp) === 1)
+        );
+        if (flankTiles.length > 0) {
+          const bestFlank = [...flankTiles].sort((a, b) => {
+            const scoreFlank = (coord: { col: number; row: number }) => {
+              const bonus = getColorBonus(
+                faction,
+                getTile(coord.col, coord.row),
+                luminancePhase,
+                homePpDrain
+              );
+              const threat = estimateCounterThreat(
+                mover,
+                coord.col,
+                coord.row,
+                enemyThreatMap,
+                luminancePhase,
+                homePpDrain
+              );
+              return bonus * 2 - threat * 35;
+            };
+            return scoreFlank(b) - scoreFlank(a);
+          })[0];
+          candidates.push({
+            action: {
+              kind: 'spell',
+              spellId: 'teleport',
+              firstPieceId: mover.id,
+              targetCoord: bestFlank,
+            },
+            score: (ppCounts[faction] >= 3 ? 62 : 44) * spellWeight,
+          });
+        }
       }
 
       // Legal offensive Teleport against high-value enemies OFF Power Points (e.g. exposed caster/champion)

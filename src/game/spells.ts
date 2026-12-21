@@ -17,7 +17,7 @@ export const SPELL_DEFINITIONS: Record<SpellId, SpellDefinition> = {
     name: 'Teleport',
     shortDesc: 'Eigene Figur beliebig versetzen',
     detail:
-      'Versetzt eine eigene (nicht eingesperrte) Figur auf ein beliebiges freies Feld oder ein feindliches Feld (löst Kampf aus; Gegner auf Power Point sind geschützt).',
+      'Versetzt eine eigene (nicht eingesperrte) Figur auf ein beliebiges freies oder feindliches Feld (löst Kampf aus). Power Points sind weder als Start- noch als Zielfeld wählbar (frei oder besetzt).',
     steps: 2,
   },
   heal: {
@@ -154,8 +154,12 @@ export function isSpellCastable(
 
   switch (spellId) {
     case 'teleport': {
-      const movable = pieces.some((p) => p.alive && p.faction === faction && !p.imprisoned);
-      return movable ? { ok: true } : { ok: false, reason: 'Keine freie eigene Figur' };
+      const movable = pieces.some(
+        (p) => p.alive && p.faction === faction && !p.imprisoned && !isPowerPoint(p.col, p.row)
+      );
+      return movable
+        ? { ok: true }
+        : { ok: false, reason: 'Keine freie eigene Figur außerhalb von Power Points' };
     }
     case 'heal': {
       const targetable = pieces.some(
@@ -224,19 +228,20 @@ export function getValidSpellTargets(
   if (spellId === 'teleport') {
     if (step === 1) {
       return pieces
-        .filter((p) => p.alive && p.faction === faction && !p.imprisoned)
+        .filter(
+          (p) => p.alive && p.faction === faction && !p.imprisoned && !isPowerPoint(p.col, p.row)
+        )
         .map((p) => ({ col: p.col, row: p.row }));
     }
-    // Step 2: any empty tile OR enemy tile NOT on a Power Point
+    // Step 2: any empty tile OR enemy tile — NEVER any Power Point (empty or occupied!)
     const source = pieces.find((p) => p.id === firstPieceId);
     const coords: Coord[] = [];
     for (let row = 0; row < BOARD_SIZE; row++) {
       for (let col = 0; col < BOARD_SIZE; col++) {
+        if (isPowerPoint(col, row)) continue;
         if (source && source.col === col && source.row === row) continue;
         const occ = getPieceAt(pieces, col, row);
-        if (!occ) {
-          coords.push({ col, row });
-        } else if (occ.faction === enemy && !isPowerPoint(col, row)) {
+        if (!occ || occ.faction === enemy) {
           coords.push({ col, row });
         }
       }
