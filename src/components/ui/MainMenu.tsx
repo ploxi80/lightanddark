@@ -50,9 +50,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   return (
     <div className="fixed inset-0 z-30 flex items-start justify-center p-4 bg-gradient-to-b from-black/55 via-black/35 to-black/70 overflow-y-auto custom-scroll">
       <div className="relative my-auto panel-glass w-full max-w-2xl rounded-3xl p-6 sm:p-8 shadow-2xl border-amber-400/35">
-        {/* Top-Right Quick Controls: Install PWA + Fullscreen + Audio/Gamepad Settings Gear */}
-        <div className="absolute top-5 right-5 flex items-center gap-2">
+        {/* Top-Left Quick Control: Install PWA */}
+        <div className="absolute top-5 left-5 flex items-center">
           <InstallAppButton />
+        </div>
+
+        {/* Top-Right Quick Controls: Fullscreen + Audio/Gamepad Settings Gear */}
+        <div className="absolute top-5 right-5 flex items-center gap-2">
           <FullscreenButton variant="menu" />
           <button
             onClick={() => setSettingsOpen(true)}
@@ -65,7 +69,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
         </div>
 
         {/* Title Emblem */}
-        <div className="text-center mb-6">
+        <div className="text-center mb-6 pt-8 sm:pt-0">
           <div className="text-[11px] uppercase tracking-[0.35em] text-amber-300/80 mb-1">
             3D Tactical Action Remake
           </div>
