@@ -14,9 +14,11 @@ interface TrapsAndBarriersProps {
   biome: 'light' | 'mid' | 'dark';
 }
 
+const COLOR_LAVA_IDLE_LIGHT = new THREE.Color('#f59e0b');
 const COLOR_LAVA_IDLE = new THREE.Color('#ea580c');
 const COLOR_LAVA_TELEGRAPH = new THREE.Color('#fbbf24');
 const COLOR_LAVA_ACTIVE = new THREE.Color('#fef08a');
+const COLOR_SPIKE_IDLE_LIGHT = new THREE.Color('#d99b38');
 const COLOR_SPIKE_IDLE = new THREE.Color('#92400e');
 const COLOR_SPIKE_TELEGRAPH = new THREE.Color('#fbbf24');
 const COLOR_SPIKE_ACTIVE = new THREE.Color('#ef4444');
@@ -48,9 +50,9 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
     const crystalMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const crystalMatRefs = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
 
-    const shared = useMemo(() => getTrapSharedResources(), []);
-    const lavaTex = useMemo(() => getLavaTrapTexture(), []);
-    const waterTex = useMemo(() => getWaterPoolTexture(), []);
+    const shared = useMemo(() => getTrapSharedResources(biome), [biome]);
+    const lavaTex = useMemo(() => getLavaTrapTexture(biome), [biome]);
+    const waterTex = useMemo(() => getWaterPoolTexture(biome), [biome]);
     const waterCausticTex = useMemo(() => getWaterCausticOverlayTexture(), []);
 
     const initialBarriers = useMemo(() => combatRef.current.barriers, [combatRef]);
@@ -189,8 +191,8 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
               const rs = 0.99 + Math.sin(t * 16 + idx) * 0.045;
               warnRing.scale.set(rs, rs, 1);
             } else {
-              warnMat.color.copy(COLOR_LAVA_IDLE);
-              warnMat.opacity = 0.18 + Math.sin(t * 2.4 + idx) * 0.06;
+              warnMat.color.copy(biome === 'light' ? COLOR_LAVA_IDLE_LIGHT : COLOR_LAVA_IDLE);
+              warnMat.opacity = 0.2 + Math.sin(t * 2.4 + idx) * 0.06;
               warnRing.scale.set(0.98, 0.98, 1);
             }
           }
@@ -244,8 +246,8 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
               warnMat.color.copy(COLOR_SPIKE_ACTIVE);
               warnMat.opacity = 0.86;
             } else {
-              warnMat.color.copy(COLOR_SPIKE_IDLE);
-              warnMat.opacity = 0.22;
+              warnMat.color.copy(biome === 'light' ? COLOR_SPIKE_IDLE_LIGHT : COLOR_SPIKE_IDLE);
+              warnMat.opacity = biome === 'light' ? 0.34 : 0.22;
             }
           }
         } else if (trap.kind === 'water') {
@@ -327,9 +329,16 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   />
                 </mesh>
                 <mesh
+                  geometry={shared.monolithRuneStrips}
+                  material={biomeSharedMats.crownMat}
+                  position={[0, 1.05, 0]}
+                  scale={[ringScale, 1, ringScale]}
+                  dispose={null}
+                />
+                <mesh
                   geometry={shared.monolithCrown}
                   material={biomeSharedMats.crownMat}
-                  position={[0, 2.15, 0]}
+                  position={[0, 2.24, 0]}
                   dispose={null}
                 />
               </group>
@@ -343,10 +352,10 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
             return (
               <group
                 key={`trap_${trap.id}`}
-                position={[trap.x, 0.01, trap.z]}
+                position={[trap.x, 0.008, trap.z]}
                 rotation={[0, (idx * 1.15) % (Math.PI * 2), 0]}
               >
-                {/* Sculpted volcanic basalt crater ring & 6 glowing magma fissures */}
+                {/* Sculpted biome-matched crater ring & 6 glowing magma fissures (compact <= 0.10 world Y) */}
                 {shared.lavaCraterMeshes.map((entry, mIdx) => (
                   <mesh
                     key={mIdx}
@@ -364,7 +373,8 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   }}
                   geometry={shared.lavaCore}
                   rotation={[-Math.PI / 2, 0, 0]}
-                  position={[0, 0.056, 0]}
+                  position={[0, 0.044, 0]}
+                  renderOrder={3}
                 >
                   <meshStandardMaterial
                     ref={(el) => {
@@ -373,7 +383,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                     map={lavaTex}
                     emissiveMap={lavaTex}
                     color="#ffffff"
-                    emissive="#ff5a00"
+                    emissive={biome === 'light' ? '#f59e0b' : '#ff5a00'}
                     emissiveIntensity={0.85}
                     roughness={0.45}
                     transparent
@@ -387,15 +397,16 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   }}
                   geometry={shared.lavaWarnRing}
                   rotation={[-Math.PI / 2, 0, 0]}
-                  position={[0, 0.072, 0]}
+                  position={[0, 0.056, 0]}
+                  renderOrder={4}
                 >
                   <meshBasicMaterial
                     ref={(el) => {
                       lavaWarnMatRefs.current[idx] = el;
                     }}
-                    color="#ea580c"
+                    color={biome === 'light' ? '#f59e0b' : '#ea580c'}
                     transparent
-                    opacity={0.18}
+                    opacity={0.2}
                     depthWrite={false}
                     toneMapped={false}
                   />
@@ -427,8 +438,8 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
 
           if (trap.kind === 'spikes') {
             return (
-              <group key={`trap_${trap.id}`} position={[trap.x, 0.01, trap.z]}>
-                {/* Beveled forged iron octagonal plate, 8 brass rivets, grate crossbars & 9 bronze-rimmed ports */}
+              <group key={`trap_${trap.id}`} position={[trap.x, 0.008, trap.z]}>
+                {/* Beveled biome-matched octagonal plate, 8 rivets, grate crossbars & 9 ports (compact <= 0.08 world Y) */}
                 {shared.spikeBaseMeshes.map((entry, mIdx) => (
                   <mesh
                     key={mIdx}
@@ -443,15 +454,16 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 <mesh
                   geometry={shared.spikeWarnRing}
                   rotation={[-Math.PI / 2, 0, Math.PI / 8]}
-                  position={[0, 0.086, 0]}
+                  position={[0, 0.06, 0]}
+                  renderOrder={4}
                 >
                   <meshBasicMaterial
                     ref={(el) => {
                       spikeWarnMatRefs.current[idx] = el;
                     }}
-                    color="#92400e"
+                    color={biome === 'light' ? '#d99b38' : '#92400e'}
                     transparent
-                    opacity={0.22}
+                    opacity={biome === 'light' ? 0.34 : 0.22}
                     depthWrite={false}
                     toneMapped={false}
                   />
@@ -474,10 +486,10 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
           return (
             <group
               key={`trap_${trap.id}`}
-              position={[trap.x, 0.01, trap.z]}
+              position={[trap.x, 0.008, trap.z]}
               rotation={[0, (idx * 1.45) % (Math.PI * 2), 0]}
             >
-              {/* Mossy river-stone shoreline, floating notched lily pads, blossom & marsh reeds */}
+              {/* Biome-matched river-stone shoreline, floating notched lily pads, blossom & marsh reeds */}
               {shared.waterRimMeshes.map((entry, mIdx) => (
                 <mesh
                   key={mIdx}
@@ -488,7 +500,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   dispose={null}
                 />
               ))}
-              {/* Deep turquoise basin with underwater caustics */}
+              {/* Deep biome-tuned basin with underwater caustics */}
               <mesh
                 ref={(el) => {
                   waterMeshRefs.current[idx] = el;
@@ -497,6 +509,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 material={biomeSharedMats.waterMat}
                 position={[0, 0.022, 0]}
                 rotation={[-Math.PI / 2, 0, 0]}
+                renderOrder={3}
                 dispose={null}
               />
               {/* Counter-rotating caustic shimmer & glint layer */}
@@ -506,8 +519,9 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 }}
                 geometry={shared.waterOverlayDisc}
                 material={biomeSharedMats.waterOverlayMat}
-                position={[0, 0.032, 0]}
+                position={[0, 0.03, 0]}
                 rotation={[-Math.PI / 2, 0, 0]}
+                renderOrder={4}
                 dispose={null}
               />
             </group>

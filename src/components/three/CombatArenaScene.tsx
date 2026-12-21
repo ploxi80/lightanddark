@@ -22,6 +22,7 @@ import { ProjectilesAndVFX } from './ProjectilesAndVFX';
 import { getArenaBiomeMeshes } from './arenaGeometryCache';
 import {
   getArenaFloorTexture,
+  getArenaMoatTexture,
   getArenaStoneBumpTexture,
   getPowerPointRuneTexture,
   getSuddenDeathLavaTexture,
@@ -520,10 +521,13 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     combatSetup.tileLuminance <= 1 ? 'light' : combatSetup.tileLuminance <= 3 ? 'mid' : 'dark';
 
   const floorTex = useMemo(() => getArenaFloorTexture(biome), [biome]);
+  const moatTex = useMemo(() => getArenaMoatTexture(biome), [biome]);
   const stoneBump = useMemo(() => getArenaStoneBumpTexture(), []);
   const runeTex = useMemo(() => getPowerPointRuneTexture(), []);
   const biomeArchitecture = useMemo(() => getArenaBiomeMeshes(biome), [biome]);
   const moatMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const portalRelicRef = useRef<THREE.Group>(null);
+  const portalRingRef = useRef<THREE.Mesh>(null);
 
   // Clear held keys & mouse fire immediately whenever paused/modal opens
   useEffect(() => {
@@ -634,8 +638,23 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     sim.paused = pausedExternal;
     sim.aimMode = aimMode;
 
-    if (moatMatRef.current && biome === 'dark') {
-      moatMatRef.current.emissiveIntensity = 1.2 + Math.sin(state.clock.elapsedTime * 2.1) * 0.35;
+    const t = state.clock.elapsedTime;
+    if (biome === 'dark') {
+      moatTex.offset.set(t * 0.025, t * 0.018);
+      if (moatMatRef.current) {
+        moatMatRef.current.emissiveIntensity = 1.25 + Math.sin(t * 2.1) * 0.32;
+      }
+    } else if (biome === 'mid') {
+      moatTex.offset.set(t * 0.012, -t * 0.008);
+    }
+
+    if (portalRelicRef.current) {
+      portalRelicRef.current.position.y = 2.65 + Math.sin(t * 2.2) * 0.14;
+      portalRelicRef.current.rotation.y = t * 0.95;
+    }
+    if (portalRingRef.current) {
+      portalRingRef.current.rotation.z = -t * 1.35;
+      portalRingRef.current.rotation.x = Math.sin(t * 1.1) * 0.25;
     }
 
     let forceHudPush = false;
@@ -905,17 +924,43 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       {/* Arena Sudden Death Encroaching Lava Floor Overlay (0 active draws before 30s) */}
       <SuddenDeathLava3D combatRef={activeCombatRef} />
 
-      {/* Outer Magma Moat / Sunlit Courtyard */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]}>
-        <planeGeometry args={[52, 52]} />
+      {/* Outer Textured & Animated Moat / Sunlit Marble Courtyard */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.38, 0]} receiveShadow>
+        <planeGeometry args={[56, 56]} />
         <meshStandardMaterial
           ref={moatMatRef}
-          color={biome === 'dark' ? '#6e1606' : biome === 'light' ? '#d4c7ae' : '#18202b'}
+          map={moatTex}
+          emissiveMap={biome === 'dark' ? moatTex : undefined}
+          color={biome === 'dark' ? '#ff9e80' : biome === 'light' ? '#fffaf0' : '#dbeafe'}
           emissive={biome === 'dark' ? '#ff3d00' : '#000000'}
-          emissiveIntensity={biome === 'dark' ? 1.35 : 0}
-          roughness={0.85}
+          emissiveIntensity={biome === 'dark' ? 1.3 : 0}
+          roughness={biome === 'mid' ? 0.28 : biome === 'light' ? 0.56 : 0.72}
+          metalness={biome === 'mid' ? 0.32 : 0.06}
         />
       </mesh>
+
+      {/* Floating Arcane Relic Core inside the Monumental North Archway */}
+      <group ref={portalRelicRef} position={[0, 2.65, -(ARENA_HALF_SIZE + 0.55)]}>
+        <mesh>
+          <octahedronGeometry args={[0.42, 0]} />
+          <meshStandardMaterial
+            color={biome === 'light' ? '#fef9c3' : biome === 'mid' ? '#bae6fd' : '#fecaca'}
+            emissive={biome === 'light' ? '#facc15' : biome === 'mid' ? '#38bdf8' : '#ff4500'}
+            emissiveIntensity={2.3}
+            toneMapped={false}
+          />
+        </mesh>
+        <mesh ref={portalRingRef}>
+          <torusGeometry args={[0.72, 0.036, 8, 24]} />
+          <meshStandardMaterial
+            color={biome === 'light' ? '#e5b246' : biome === 'mid' ? '#94a3b8' : '#dc2626'}
+            emissive={biome === 'light' ? '#f59e0b' : biome === 'mid' ? '#38bdf8' : '#ef4444'}
+            emissiveIntensity={0.9}
+            metalness={0.86}
+            roughness={0.22}
+          />
+        </mesh>
+      </group>
 
       {/* Merged Biome Architecture: Fortified Walls, Buttresses, North Archway, Towers & Braziers in 4-5 Draw Calls! */}
       <group>

@@ -9,6 +9,7 @@ import {
 import { getPiecePrototype } from './pieceGeometryCache';
 import {
   getArenaFloorTexture,
+  getArenaMoatTexture,
   getArenaStoneBumpTexture,
   getLavaTrapTexture,
   getSuddenDeathLavaTexture,
@@ -34,25 +35,32 @@ export function scheduleArenaCacheWarmup(): () => void {
   const tasks: Array<() => void> = [
     () => {
       getArenaStoneBumpTexture();
-      getWaterPoolTexture();
       getWaterCausticOverlayTexture();
-      getLavaTrapTexture();
       getSuddenDeathLavaTexture();
     },
     () => {
-      getTrapSharedResources();
-    },
-    () => {
       getArenaFloorTexture('light');
+      getArenaMoatTexture('light');
+      getWaterPoolTexture('light');
+      getLavaTrapTexture('light');
       getArenaBiomeMeshes('light');
+      getTrapSharedResources('light');
     },
     () => {
       getArenaFloorTexture('mid');
+      getArenaMoatTexture('mid');
+      getWaterPoolTexture('mid');
+      getLavaTrapTexture('mid');
       getArenaBiomeMeshes('mid');
+      getTrapSharedResources('mid');
     },
     () => {
       getArenaFloorTexture('dark');
+      getArenaMoatTexture('dark');
+      getWaterPoolTexture('dark');
+      getLavaTrapTexture('dark');
       getArenaBiomeMeshes('dark');
+      getTrapSharedResources('dark');
     },
   ];
 

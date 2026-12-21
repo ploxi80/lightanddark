@@ -11,9 +11,10 @@ interface TextureCache {
   arenaLight?: THREE.CanvasTexture;
   arenaMid?: THREE.CanvasTexture;
   arenaDark?: THREE.CanvasTexture;
-  waterPool?: THREE.CanvasTexture;
+  arenaMoats: Map<'light' | 'mid' | 'dark', THREE.CanvasTexture>;
+  waterPools: Map<'light' | 'mid' | 'dark', THREE.CanvasTexture>;
   waterCaustic?: THREE.CanvasTexture;
-  lavaTrap?: THREE.CanvasTexture;
+  lavaTraps: Map<'light' | 'mid' | 'dark', THREE.CanvasTexture>;
   lavaFissure?: THREE.CanvasTexture;
   suddenDeathLava?: THREE.CanvasTexture;
   armorBump?: THREE.CanvasTexture;
@@ -25,6 +26,9 @@ interface TextureCache {
 }
 
 const cache: TextureCache = {
+  arenaMoats: new Map(),
+  waterPools: new Map(),
+  lavaTraps: new Map(),
   labels: new Map(),
 };
 
@@ -477,23 +481,38 @@ export function getArenaFloorTexture(biome: 'light' | 'mid' | 'dark'): THREE.Can
   return tex;
 }
 
-export function getWaterPoolTexture(): THREE.CanvasTexture {
-  if (cache.waterPool) return cache.waterPool;
+export function getWaterPoolTexture(biome: 'light' | 'mid' | 'dark' = 'dark'): THREE.CanvasTexture {
+  const existing = cache.waterPools.get(biome);
+  if (existing) return existing;
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
-  const rand = seededRand(5151);
+  const rand = seededRand(biome === 'light' ? 5151 : biome === 'mid' ? 5152 : 5153);
   const cx = size / 2;
   const cy = size / 2;
 
   ctx.clearRect(0, 0, size, size);
 
-  // Rich depth-graded basin (deep sapphire-teal core -> turquoise mid -> emerald shallow rim)
+  // Biome-matched depth-graded basin
   const rg = ctx.createRadialGradient(cx, cy, 8, cx, cy, 122);
-  rg.addColorStop(0, 'rgba(6, 72, 106, 0.94)');
-  rg.addColorStop(0.42, 'rgba(12, 108, 138, 0.9)');
-  rg.addColorStop(0.74, 'rgba(20, 142, 152, 0.78)');
-  rg.addColorStop(0.9, 'rgba(56, 178, 172, 0.42)');
-  rg.addColorStop(1, 'rgba(14, 116, 144, 0)');
+  if (biome === 'light') {
+    rg.addColorStop(0, 'rgba(14, 134, 168, 0.9)');
+    rg.addColorStop(0.45, 'rgba(32, 166, 188, 0.86)');
+    rg.addColorStop(0.76, 'rgba(72, 198, 198, 0.72)');
+    rg.addColorStop(0.92, 'rgba(134, 226, 222, 0.36)');
+    rg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  } else if (biome === 'mid') {
+    rg.addColorStop(0, 'rgba(8, 84, 112, 0.94)');
+    rg.addColorStop(0.42, 'rgba(16, 118, 140, 0.88)');
+    rg.addColorStop(0.74, 'rgba(28, 148, 148, 0.76)');
+    rg.addColorStop(0.9, 'rgba(62, 178, 168, 0.4)');
+    rg.addColorStop(1, 'rgba(14, 116, 144, 0)');
+  } else {
+    rg.addColorStop(0, 'rgba(14, 48, 88, 0.95)');
+    rg.addColorStop(0.42, 'rgba(22, 78, 116, 0.9)');
+    rg.addColorStop(0.74, 'rgba(26, 112, 132, 0.78)');
+    rg.addColorStop(0.9, 'rgba(52, 140, 152, 0.42)');
+    rg.addColorStop(1, 'rgba(14, 72, 102, 0)');
+  }
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, size, size);
 
@@ -506,10 +525,20 @@ export function getWaterPoolTexture(): THREE.CanvasTexture {
     const pr = 10 + rand() * 20;
     const mg = ctx.createRadialGradient(px, py, 1, px, py, pr);
     if (i % 2 === 0) {
-      mg.addColorStop(0, 'rgba(56, 212, 232, 0.16)');
+      mg.addColorStop(
+        0,
+        biome === 'light'
+          ? 'rgba(165, 243, 252, 0.24)'
+          : biome === 'mid'
+          ? 'rgba(56, 212, 232, 0.16)'
+          : 'rgba(99, 179, 237, 0.16)'
+      );
       mg.addColorStop(1, 'rgba(56, 212, 232, 0)');
     } else {
-      mg.addColorStop(0, 'rgba(7, 46, 68, 0.22)');
+      mg.addColorStop(
+        0,
+        biome === 'light' ? 'rgba(14, 96, 128, 0.16)' : 'rgba(7, 40, 68, 0.24)'
+      );
       mg.addColorStop(1, 'rgba(7, 46, 68, 0)');
     }
     ctx.fillStyle = mg;
@@ -526,7 +555,13 @@ export function getWaterPoolTexture(): THREE.CanvasTexture {
     const start = rand() * Math.PI * 2;
     const span = 0.75 + rand() * 1.35;
     ctx.strokeStyle =
-      i % 3 === 0 ? 'rgba(186, 244, 255, 0.34)' : 'rgba(103, 232, 249, 0.24)';
+      biome === 'light'
+        ? i % 3 === 0
+          ? 'rgba(255, 255, 255, 0.42)'
+          : 'rgba(186, 248, 255, 0.34)'
+        : i % 3 === 0
+        ? 'rgba(186, 244, 255, 0.34)'
+        : 'rgba(103, 232, 249, 0.24)';
     ctx.lineWidth = 1.2 + rand() * 1.4;
     ctx.beginPath();
     ctx.arc(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, r, start, start + span);
@@ -538,15 +573,16 @@ export function getWaterPoolTexture(): THREE.CanvasTexture {
     const start = (i / 14) * Math.PI * 2 + rand() * 0.2;
     const span = 0.18 + rand() * 0.22;
     const rad = 98 + (rand() - 0.5) * 12;
-    ctx.strokeStyle = `rgba(224, 248, 255, ${0.22 + rand() * 0.2})`;
+    ctx.strokeStyle = `rgba(224, 248, 255, ${biome === 'light' ? 0.32 + rand() * 0.2 : 0.22 + rand() * 0.2})`;
     ctx.lineWidth = 1.6 + rand() * 1.8;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, start, start + span);
     ctx.stroke();
   }
 
-  cache.waterPool = finalizeTexture(canvas);
-  return cache.waterPool;
+  const tex = finalizeTexture(canvas);
+  cache.waterPools.set(biome, tex);
+  return tex;
 }
 
 /**
@@ -621,14 +657,15 @@ export function getWaterCausticOverlayTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Procedural boiling magma crater texture for Enhanced Arena lava traps:
- * incandescent golden-orange fissures, glowing magma blisters, and dark floating basalt islands.
+ * Procedural boiling magma crater texture for Enhanced Arena lava traps,
+ * biome-tuned so Light Arena features warm golden-amber sandstone crusts instead of pitch-black basalt.
  */
-export function getLavaTrapTexture(): THREE.CanvasTexture {
-  if (cache.lavaTrap) return cache.lavaTrap;
+export function getLavaTrapTexture(biome: 'light' | 'mid' | 'dark' = 'dark'): THREE.CanvasTexture {
+  const existing = cache.lavaTraps.get(biome);
+  if (existing) return existing;
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
-  const rand = seededRand(6161);
+  const rand = seededRand(biome === 'light' ? 6161 : biome === 'mid' ? 6162 : 6163);
   const cx = size / 2;
   const cy = size / 2;
 
@@ -636,11 +673,25 @@ export function getLavaTrapTexture(): THREE.CanvasTexture {
 
   // Glowing molten core base with smooth circular falloff
   const baseGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 122);
-  baseGrad.addColorStop(0, 'rgba(254, 240, 138, 0.98)');
-  baseGrad.addColorStop(0.28, 'rgba(255, 122, 18, 0.96)');
-  baseGrad.addColorStop(0.62, 'rgba(210, 42, 12, 0.95)');
-  baseGrad.addColorStop(0.86, 'rgba(110, 18, 10, 0.88)');
-  baseGrad.addColorStop(1, 'rgba(42, 10, 8, 0)');
+  if (biome === 'light') {
+    baseGrad.addColorStop(0, 'rgba(255, 251, 200, 0.98)');
+    baseGrad.addColorStop(0.32, 'rgba(255, 166, 43, 0.96)');
+    baseGrad.addColorStop(0.66, 'rgba(232, 92, 24, 0.94)');
+    baseGrad.addColorStop(0.88, 'rgba(164, 72, 28, 0.85)');
+    baseGrad.addColorStop(1, 'rgba(130, 68, 32, 0)');
+  } else if (biome === 'mid') {
+    baseGrad.addColorStop(0, 'rgba(254, 240, 138, 0.98)');
+    baseGrad.addColorStop(0.3, 'rgba(255, 130, 22, 0.96)');
+    baseGrad.addColorStop(0.64, 'rgba(218, 56, 16, 0.95)');
+    baseGrad.addColorStop(0.86, 'rgba(128, 32, 16, 0.88)');
+    baseGrad.addColorStop(1, 'rgba(62, 22, 14, 0)');
+  } else {
+    baseGrad.addColorStop(0, 'rgba(254, 240, 138, 0.98)');
+    baseGrad.addColorStop(0.28, 'rgba(255, 118, 18, 0.96)');
+    baseGrad.addColorStop(0.62, 'rgba(210, 42, 12, 0.95)');
+    baseGrad.addColorStop(0.86, 'rgba(110, 18, 10, 0.88)');
+    baseGrad.addColorStop(1, 'rgba(42, 10, 8, 0)');
+  }
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
 
@@ -649,7 +700,7 @@ export function getLavaTrapTexture(): THREE.CanvasTexture {
   ctx.arc(cx, cy, 118, 0, Math.PI * 2);
   ctx.clip();
 
-  // Branching white-gold incandescent magma veins
+  // Branching incandescent magma veins
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2 + (rand() - 0.5) * 0.28;
     ctx.beginPath();
@@ -661,17 +712,27 @@ export function getLavaTrapTexture(): THREE.CanvasTexture {
       curA += (rand() - 0.5) * 0.34;
       ctx.lineTo(cx + Math.cos(curA) * r, cy + Math.sin(curA) * r);
     }
-    ctx.strokeStyle = 'rgba(255, 245, 168, 0.85)';
+    ctx.strokeStyle = 'rgba(255, 248, 178, 0.88)';
     ctx.lineWidth = 3.2 - i * 0.1;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 130, 16, 0.45)';
+    ctx.strokeStyle =
+      biome === 'light' ? 'rgba(255, 168, 42, 0.45)' : 'rgba(255, 130, 16, 0.45)';
     ctx.lineWidth = 7.5;
     ctx.stroke();
   }
 
-  // Floating cooled volcanic basalt crust plates for strong dark/glowing contrast
+  // Floating cooled crust plates tuned to each biome (warm bronze-sandstone in Light, dark basalt in Dark)
+  const crustFill =
+    biome === 'light'
+      ? 'rgba(138, 98, 56, 0.72)'
+      : biome === 'mid'
+      ? 'rgba(64, 46, 42, 0.78)'
+      : 'rgba(34, 15, 12, 0.82)';
+  const crustStroke =
+    biome === 'light' ? 'rgba(254, 215, 102, 0.72)' : 'rgba(255, 118, 22, 0.62)';
+
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.18 + (rand() - 0.5) * 0.25;
     const dist = 34 + rand() * 58;
@@ -690,9 +751,9 @@ export function getLavaTrapTexture(): THREE.CanvasTexture {
       else ctx.lineTo(vx, vy);
     }
     ctx.closePath();
-    ctx.fillStyle = 'rgba(34, 15, 12, 0.82)';
+    ctx.fillStyle = crustFill;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 118, 22, 0.62)';
+    ctx.strokeStyle = crustStroke;
     ctx.lineWidth = 1.6;
     ctx.stroke();
   }
@@ -716,8 +777,110 @@ export function getLavaTrapTexture(): THREE.CanvasTexture {
 
   ctx.restore();
 
-  cache.lavaTrap = finalizeTexture(canvas);
-  return cache.lavaTrap;
+  const tex = finalizeTexture(canvas);
+  cache.lavaTraps.set(biome, tex);
+  return tex;
+}
+
+/**
+ * Tileable procedural outer-moat / courtyard texture for each Arena biome:
+ * - Light: grand sunlit travertine courtyard paving with golden filigree borders
+ * - Mid: deep moonlit fortress moat water with rippling specular shimmer
+ * - Dark: flowing volcanic magma moat with glowing orange-yellow veins & obsidian islands
+ */
+export function getArenaMoatTexture(biome: 'light' | 'mid' | 'dark'): THREE.CanvasTexture {
+  const existing = cache.arenaMoats.get(biome);
+  if (existing) return existing;
+
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(biome === 'light' ? 7401 : biome === 'mid' ? 7402 : 7403);
+
+  if (biome === 'light') {
+    ctx.fillStyle = '#d4c6ab';
+    ctx.fillRect(0, 0, size, size);
+    const step = size / 4;
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const shade = (rand() - 0.5) * 14;
+        ctx.fillStyle = `rgb(${224 + shade}, ${212 + shade}, ${188 + shade})`;
+        ctx.fillRect(col * step + 2, row * step + 2, step - 4, step - 4);
+        ctx.strokeStyle = 'rgba(196, 154, 72, 0.24)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(col * step + 6, row * step + 6, step - 12, step - 12);
+      }
+    }
+  } else if (biome === 'mid') {
+    ctx.fillStyle = '#121d2b';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 36; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 14 + rand() * 34;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, i % 2 === 0 ? 'rgba(56, 138, 178, 0.2)' : 'rgba(12, 24, 38, 0.34)');
+      g.addColorStop(1, 'rgba(18, 29, 43, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(148, 210, 238, 0.22)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 22; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      ctx.beginPath();
+      ctx.arc(x, y, 10 + rand() * 18, rand() * Math.PI, rand() * Math.PI + 1.3);
+      ctx.stroke();
+    }
+  } else {
+    // Flowing dark volcanic magma moat
+    ctx.fillStyle = '#4c0f08';
+    ctx.fillRect(0, 0, size, size);
+    for (let i = 0; i < 34; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 14 + rand() * 32;
+      for (let ox = -size; ox <= size; ox += size) {
+        for (let oy = -size; oy <= size; oy += size) {
+          const cx = x + ox;
+          const cy = y + oy;
+          if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+          const g = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+          if (i % 3 === 0) {
+            g.addColorStop(0, 'rgba(254, 215, 102, 0.72)');
+            g.addColorStop(0.45, 'rgba(249, 115, 22, 0.55)');
+            g.addColorStop(1, 'rgba(127, 29, 29, 0)');
+          } else {
+            g.addColorStop(0, 'rgba(220, 38, 38, 0.62)');
+            g.addColorStop(1, 'rgba(76, 15, 8, 0)');
+          }
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    // Cooled dark obsidian crust patches
+    for (let i = 0; i < 22; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 10 + rand() * 20;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, 'rgba(24, 10, 10, 0.78)');
+      g.addColorStop(1, 'rgba(24, 10, 10, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = finalizeTexture(canvas, 6, true);
+  cache.arenaMoats.set(biome, tex);
+  return tex;
 }
 
 /**
@@ -902,9 +1065,13 @@ export function disposeCachedTextures(): void {
   cache.arenaLight?.dispose();
   cache.arenaMid?.dispose();
   cache.arenaDark?.dispose();
-  cache.waterPool?.dispose();
+  cache.arenaMoats.forEach((t) => t.dispose());
+  cache.arenaMoats.clear();
+  cache.waterPools.forEach((t) => t.dispose());
+  cache.waterPools.clear();
   cache.waterCaustic?.dispose();
-  cache.lavaTrap?.dispose();
+  cache.lavaTraps.forEach((t) => t.dispose());
+  cache.lavaTraps.clear();
   cache.lavaFissure?.dispose();
   cache.suddenDeathLava?.dispose();
   cache.armorBump?.dispose();
@@ -924,9 +1091,7 @@ export function disposeCachedTextures(): void {
   cache.arenaLight = undefined;
   cache.arenaMid = undefined;
   cache.arenaDark = undefined;
-  cache.waterPool = undefined;
   cache.waterCaustic = undefined;
-  cache.lavaTrap = undefined;
   cache.lavaFissure = undefined;
   cache.suddenDeathLava = undefined;
   cache.armorBump = undefined;

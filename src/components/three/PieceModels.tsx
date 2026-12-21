@@ -367,33 +367,36 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
           </group>
         )}
 
-        {/* GPU Shader Combat Cooldown Ring (auto-hides on KO so it never stands vertically out of floor!) */}
+        {/* GPU Shader Combat Cooldown Ring (elevated above all floor traps; auto-hides on KO) */}
         {cdMat && (
           <mesh
             ref={cdMeshRef}
             geometry={rings.cdRingGeo}
             material={cdMat}
-            position={[0, 0.04, 0]}
+            position={[0, !showPedestal ? 0.108 : 0.04, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            renderOrder={!showPedestal ? 12 : 0}
             dispose={null}
           />
         )}
 
-        {/* GPU Shader Combat Arena HP Ring (outer ring around fighter, 0 React re-renders!) */}
+        {/* GPU Shader Combat Arena HP Ring (permanently above all floor traps, 0 React re-renders!) */}
         {!showPedestal && hpMat && combatAnimRef && (
           <group ref={arenaHpGroupRef}>
             <mesh
               geometry={rings.arenaHpRingGeo}
               material={rings.arenaHpTrackMat}
-              position={[0, 0.032, 0]}
+              position={[0, 0.096, 0]}
               rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              renderOrder={11}
               dispose={null}
             />
             <mesh
               geometry={rings.arenaHpRingGeo}
               material={hpMat}
-              position={[0, 0.038, 0]}
+              position={[0, 0.102, 0]}
               rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              renderOrder={12}
               dispose={null}
             />
           </group>

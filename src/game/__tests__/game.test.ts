@@ -2627,36 +2627,80 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(useArchonStore.getState().spellsUsed.light.teleport).toBe(false);
   });
 
-  it('builds merged high-detail 3D arena trap resources and cleanly rebuilds after disposeArenaCache', () => {
-    const first = getTrapSharedResources();
-    expect(getTrapSharedResources()).toBe(first);
+  it('builds biome-matched low-profile 3D arena traps (below fighter rings) and cleanly rebuilds after disposeArenaCache', () => {
+    const dark = getTrapSharedResources('dark');
+    const mid = getTrapSharedResources('mid');
+    const light = getTrapSharedResources('light');
+    expect(getTrapSharedResources()).toBe(dark);
+    expect(getTrapSharedResources('light')).toBe(light);
+    expect(getTrapSharedResources('mid')).toBe(mid);
+    expect(light).not.toBe(dark);
+    expect(mid).not.toBe(dark);
 
     // Sculpted lava crater, forged 9-spike plate, mossy water basin & crystal base are merged into low draw calls
-    expect(first.lavaCraterMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(first.lavaCraterMeshes.length).toBeLessThanOrEqual(4);
-    expect(first.spikeBaseMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(first.spikeBaseMeshes.length).toBeLessThanOrEqual(4);
-    expect(first.waterRimMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(first.waterRimMeshes.length).toBeLessThanOrEqual(6);
-    expect(first.crystalBaseMeshes.length).toBeGreaterThanOrEqual(2);
-    expect(first.crystalBaseMeshes.length).toBeLessThanOrEqual(4);
+    for (const bundle of [light, mid, dark]) {
+      expect(bundle.lavaCraterMeshes.length).toBeGreaterThanOrEqual(2);
+      expect(bundle.lavaCraterMeshes.length).toBeLessThanOrEqual(4);
+      expect(bundle.spikeBaseMeshes.length).toBeGreaterThanOrEqual(2);
+      expect(bundle.spikeBaseMeshes.length).toBeLessThanOrEqual(4);
+      expect(bundle.waterRimMeshes.length).toBeGreaterThanOrEqual(2);
+      expect(bundle.waterRimMeshes.length).toBeLessThanOrEqual(6);
+      expect(bundle.crystalBaseMeshes.length).toBeGreaterThanOrEqual(2);
+      expect(bundle.crystalBaseMeshes.length).toBeLessThanOrEqual(4);
+      expect(bundle.monolithRuneStrips.getAttribute('position').count).toBeGreaterThan(20);
+    }
+
+    // Verify floor trap bases stay strictly below fighter HP ring height (world Y ~ 0.127)
+    const maxYOf = (meshes: MergedMeshEntry[]) => {
+      let maxY = -Infinity;
+      for (const m of meshes) {
+        m.geometry.computeBoundingBox();
+        if (m.geometry.boundingBox) {
+          maxY = Math.max(maxY, m.geometry.boundingBox.max.y);
+        }
+      }
+      return maxY;
+    };
+    const trapGroupY = 0.008;
+    const fighterHpRingWorldY = 0.096 * 1.32; // ~0.1267
+    expect(trapGroupY + maxYOf(light.lavaCraterMeshes)).toBeLessThan(fighterHpRingWorldY);
+    expect(trapGroupY + maxYOf(light.spikeBaseMeshes)).toBeLessThan(fighterHpRingWorldY);
+    expect(trapGroupY + maxYOf(dark.lavaCraterMeshes)).toBeLessThan(fighterHpRingWorldY);
+    expect(trapGroupY + maxYOf(dark.spikeBaseMeshes)).toBeLessThan(fighterHpRingWorldY);
+
+    // Verify Light Arena traps use brighter biome-matched stone/metal vertex colors than Dark Arena
+    const avgLuminance = (geo: THREE.BufferGeometry) => {
+      const col = geo.getAttribute('color');
+      let sum = 0;
+      for (let i = 0; i < col.count; i++) {
+        sum += col.getX(i) * 0.3 + col.getY(i) * 0.59 + col.getZ(i) * 0.11;
+      }
+      return sum / Math.max(1, col.count);
+    };
+    expect(avgLuminance(light.lavaCraterMeshes[0].geometry)).toBeGreaterThan(
+      avgLuminance(dark.lavaCraterMeshes[0].geometry) + 0.25
+    );
+    expect(avgLuminance(light.spikeBaseMeshes[0].geometry)).toBeGreaterThan(
+      avgLuminance(dark.spikeBaseMeshes[0].geometry) + 0.25
+    );
 
     // Verify all sculpted single-draw merged geometries have valid non-empty vertex data
-    expect(first.lavaPlumeOuter.getAttribute('position').count).toBeGreaterThan(60);
-    expect(first.lavaPlumeInner.getAttribute('position').count).toBeGreaterThan(40);
-    expect(first.spikeCluster.getAttribute('position').count).toBeGreaterThan(180);
-    expect(first.crystalCluster.getAttribute('position').count).toBeGreaterThan(100);
-    expect(first.socketRingInner.getAttribute('position').count).toBeGreaterThan(0);
-    expect(first.lavaWarnRing.getAttribute('position').count).toBeGreaterThan(0);
-    expect(first.spikeWarnRing.getAttribute('position').count).toBeGreaterThan(0);
-    expect(first.waterOverlayDisc.getAttribute('position').count).toBeGreaterThan(0);
+    expect(dark.lavaPlumeOuter.getAttribute('position').count).toBeGreaterThan(60);
+    expect(dark.lavaPlumeInner.getAttribute('position').count).toBeGreaterThan(40);
+    expect(dark.spikeCluster.getAttribute('position').count).toBeGreaterThan(180);
+    expect(dark.crystalCluster.getAttribute('position').count).toBeGreaterThan(100);
+    expect(dark.socketRingInner.getAttribute('position').count).toBeGreaterThan(0);
+    expect(dark.lavaWarnRing.getAttribute('position').count).toBeGreaterThan(0);
+    expect(dark.spikeWarnRing.getAttribute('position').count).toBeGreaterThan(0);
+    expect(dark.waterOverlayDisc.getAttribute('position').count).toBeGreaterThan(0);
 
-    // Clean disposal & rebuild produces a fresh valid instance without throwing
+    // Clean disposal & rebuild produces fresh valid instances across all 3 biomes without throwing
     disposeArenaCache();
-    const rebuilt = getTrapSharedResources();
-    expect(rebuilt).not.toBe(first);
-    expect(rebuilt.lavaCraterMeshes.length).toBe(first.lavaCraterMeshes.length);
-    expect(rebuilt.spikeBaseMeshes.length).toBe(first.spikeBaseMeshes.length);
-    expect(rebuilt.waterRimMeshes.length).toBe(first.waterRimMeshes.length);
+    const rebuiltDark = getTrapSharedResources('dark');
+    const rebuiltLight = getTrapSharedResources('light');
+    expect(rebuiltDark).not.toBe(dark);
+    expect(rebuiltLight).not.toBe(light);
+    expect(rebuiltDark.lavaCraterMeshes.length).toBe(dark.lavaCraterMeshes.length);
+    expect(rebuiltLight.spikeBaseMeshes.length).toBe(light.spikeBaseMeshes.length);
   });
 });

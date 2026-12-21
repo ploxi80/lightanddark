@@ -8,14 +8,18 @@ import {
   getSpearHeadGeo,
 } from './models/geometryUtils';
 
+export type ArenaBiome = 'light' | 'mid' | 'dark';
+
 let cachedBoardFrame: MergedMeshEntry[] | null = null;
-const cachedArenaBiomes = new Map<'light' | 'mid' | 'dark', MergedMeshEntry[]>();
+const cachedArenaBiomes = new Map<ArenaBiome, MergedMeshEntry[]>();
 const cachedProjectiles = new Map<ProjectileVisualKind, MergedMeshEntry[]>();
 
 export interface TrapSharedGeos {
+  biome: ArenaBiome;
   socketRing: THREE.RingGeometry;
   socketRingInner: THREE.RingGeometry;
-  monolithColumn: THREE.CylinderGeometry;
+  monolithColumn: THREE.BufferGeometry;
+  monolithRuneStrips: THREE.BufferGeometry;
   monolithCrown: THREE.OctahedronGeometry;
   lavaCraterMeshes: MergedMeshEntry[];
   lavaCore: THREE.CircleGeometry;
@@ -35,7 +39,7 @@ export interface TrapSharedGeos {
   crystalCluster: THREE.BufferGeometry;
 }
 
-let cachedTrapGeos: TrapSharedGeos | null = null;
+const cachedTrapGeos = new Map<ArenaBiome, TrapSharedGeos>();
 
 /**
  * Centrally cached merged Board Frame & Corner Pillars (built once, reused across all Board <-> Arena switches).
@@ -154,6 +158,16 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
     emissive: capEmissive,
     emissiveIntensity: capIntensity,
     toneMapped: false,
+  } as const;
+
+  const bannerColor =
+    biome === 'light' ? '#f5ecd4' : biome === 'mid' ? '#2c4d4a' : '#7f1d1d';
+  const bannerMat = {
+    color: bannerColor,
+    roughness: 0.78,
+    metalness: 0.06,
+    castShadow: true,
+    receiveShadow: true,
   } as const;
 
   const parts: PartSpec[] = [];
@@ -399,86 +413,363 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
     }
   }
 
-  // --- 5. Grand Monumental North Archway Portal (centered at z = -wallPos) ---
+  // --- 5. Grand Monumental North Archway Portal (vaulted arch voussoirs, rune inlays & heraldic shields) ---
   const gateHalfX = 2.05;
   parts.push(
-    // Twin North Gate Obelisk Piers
+    // Twin North Gate Stepped Obelisk Piers
     {
-      geometry: new THREE.BoxGeometry(1.15, 0.48, 1.35),
+      geometry: new THREE.BoxGeometry(1.24, 0.5, 1.42),
       disposeSource: true,
-      position: [-gateHalfX, 0.24, -wallPos],
+      position: [-gateHalfX, 0.25, -wallPos],
       ...accentMat,
     },
     {
-      geometry: new THREE.BoxGeometry(1.15, 0.48, 1.35),
+      geometry: new THREE.BoxGeometry(1.24, 0.5, 1.42),
       disposeSource: true,
-      position: [gateHalfX, 0.24, -wallPos],
+      position: [gateHalfX, 0.25, -wallPos],
       ...accentMat,
     },
     {
-      geometry: new THREE.BoxGeometry(0.92, 3.85, 1.05),
+      geometry: new THREE.BoxGeometry(0.94, 3.85, 1.08),
       disposeSource: true,
       position: [-gateHalfX, 2.25, -wallPos],
       ...stoneMat,
     },
     {
-      geometry: new THREE.BoxGeometry(0.92, 3.85, 1.05),
+      geometry: new THREE.BoxGeometry(0.94, 3.85, 1.08),
       disposeSource: true,
       position: [gateHalfX, 2.25, -wallPos],
       ...stoneMat,
     },
-    // Gate Lintel & Stepped Pediment
+    // Vertical glowing rune channels on the inner faces of both North Gate piers
     {
-      geometry: new THREE.BoxGeometry(gateHalfX * 2 + 1.45, 0.62, 1.18),
+      geometry: new THREE.BoxGeometry(0.11, 2.8, 0.1),
       disposeSource: true,
-      position: [0, 4.35, -wallPos],
-      ...stoneMat,
+      position: [-gateHalfX + 0.48, 2.15, -(wallPos - 0.54)],
+      ...glowMat,
     },
     {
-      geometry: new THREE.BoxGeometry(gateHalfX * 2 + 1.75, 0.16, 1.32),
+      geometry: new THREE.BoxGeometry(0.11, 2.8, 0.1),
       disposeSource: true,
-      position: [0, 4.72, -wallPos],
+      position: [gateHalfX - 0.48, 2.15, -(wallPos - 0.54)],
+      ...glowMat,
+    },
+    // Flanking metallic heraldic shields mounted on the North Gate piers
+    {
+      geometry: new THREE.CylinderGeometry(0.36, 0.36, 0.08, 6),
+      disposeSource: true,
+      position: [-gateHalfX, 2.35, -(wallPos - 0.58)],
+      rotation: [Math.PI / 2, 0, 0],
       ...metalMat,
     },
     {
-      geometry: new THREE.BoxGeometry(2.6, 0.46, 0.92),
+      geometry: new THREE.CylinderGeometry(0.36, 0.36, 0.08, 6),
       disposeSource: true,
-      position: [0, 5.0, -wallPos],
+      position: [gateHalfX, 2.35, -(wallPos - 0.58)],
+      rotation: [Math.PI / 2, 0, 0],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.OctahedronGeometry(0.14, 0),
+      disposeSource: true,
+      position: [-gateHalfX, 2.35, -(wallPos - 0.65)],
+      ...glowMat,
+    },
+    {
+      geometry: new THREE.OctahedronGeometry(0.14, 0),
+      disposeSource: true,
+      position: [gateHalfX, 2.35, -(wallPos - 0.65)],
+      ...glowMat,
+    },
+    // Vaulted Arch Voussoirs curving smoothly above the gateway
+    ...[-1.35, -0.7, 0, 0.7, 1.35].map((vx, vi): PartSpec => {
+      const archLift = (1 - Math.abs(vx) / 1.85) * 0.42;
+      const tilt = -vx * 0.22;
+      return {
+        geometry: new THREE.BoxGeometry(0.76, 0.52, 1.12),
+        disposeSource: true,
+        position: [vx, 3.92 + archLift, -wallPos],
+        rotation: [0, 0, tilt],
+        ...(vi === 2 ? accentMat : stoneMat),
+      };
+    }),
+    // Stepped Gate Lintel & Ornate Gable Crown
+    {
+      geometry: new THREE.BoxGeometry(gateHalfX * 2 + 1.5, 0.46, 1.2),
+      disposeSource: true,
+      position: [0, 4.54, -wallPos],
+      ...stoneMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(gateHalfX * 2 + 1.82, 0.16, 1.36),
+      disposeSource: true,
+      position: [0, 4.86, -wallPos],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(2.7, 0.48, 0.94),
+      disposeSource: true,
+      position: [0, 5.18, -wallPos],
       ...accentMat,
     },
+    // Biome Crown Finials atop the North Archway
+    ...(biome === 'dark'
+      ? [
+          {
+            geometry: new THREE.ConeGeometry(0.24, 1.15, 5),
+            disposeSource: true,
+            position: [-0.85, 5.82, -wallPos] as [number, number, number],
+            rotation: [0, 0, 0.22] as [number, number, number],
+            ...accentMat,
+          },
+          {
+            geometry: new THREE.ConeGeometry(0.24, 1.15, 5),
+            disposeSource: true,
+            position: [0.85, 5.82, -wallPos] as [number, number, number],
+            rotation: [0, 0, -0.22] as [number, number, number],
+            ...accentMat,
+          },
+        ]
+      : biome === 'light'
+      ? [
+          {
+            geometry: new THREE.ConeGeometry(0.32, 1.08, 6),
+            disposeSource: true,
+            position: [0, 5.9, -wallPos] as [number, number, number],
+            ...metalMat,
+          },
+        ]
+      : [
+          {
+            geometry: new THREE.BoxGeometry(0.55, 0.45, 0.65),
+            disposeSource: true,
+            position: [-0.92, 5.62, -wallPos] as [number, number, number],
+            ...stoneMat,
+          },
+          {
+            geometry: new THREE.BoxGeometry(0.55, 0.45, 0.65),
+            disposeSource: true,
+            position: [0, 5.68, -wallPos] as [number, number, number],
+            ...stoneMat,
+          },
+          {
+            geometry: new THREE.BoxGeometry(0.55, 0.45, 0.65),
+            disposeSource: true,
+            position: [0.92, 5.62, -wallPos] as [number, number, number],
+            ...stoneMat,
+          },
+        ]),
     // Glowing Keystone Emblem in the center of the North Arch
     {
       geometry: new THREE.OctahedronGeometry(0.42, 0),
       disposeSource: true,
-      position: [0, 4.38, -(wallPos - 0.62)],
+      position: [0, 4.46, -(wallPos - 0.64)],
       ...glowMat,
     },
     // Twin glowing gate sconces
     {
-      geometry: new THREE.CylinderGeometry(0.28, 0.14, 0.28, 8),
+      geometry: new THREE.CylinderGeometry(0.3, 0.14, 0.3, 8),
       disposeSource: true,
-      position: [-gateHalfX, 4.92, -wallPos],
+      position: [-gateHalfX, 5.06, -wallPos],
       ...metalMat,
     },
     {
-      geometry: new THREE.CylinderGeometry(0.28, 0.14, 0.28, 8),
+      geometry: new THREE.CylinderGeometry(0.3, 0.14, 0.3, 8),
       disposeSource: true,
-      position: [gateHalfX, 4.92, -wallPos],
+      position: [gateHalfX, 5.06, -wallPos],
       ...metalMat,
     },
     {
-      geometry: new THREE.OctahedronGeometry(0.24, 0),
+      geometry: new THREE.OctahedronGeometry(0.25, 0),
       disposeSource: true,
-      position: [-gateHalfX, 5.22, -wallPos],
+      position: [-gateHalfX, 5.38, -wallPos],
       ...glowMat,
     },
     {
-      geometry: new THREE.OctahedronGeometry(0.24, 0),
+      geometry: new THREE.OctahedronGeometry(0.25, 0),
       disposeSource: true,
-      position: [gateHalfX, 5.22, -wallPos],
+      position: [gateHalfX, 5.38, -wallPos],
       ...glowMat,
     }
   );
+
+  // --- 5.5. Inlaid Floor Battle Dais, Compass Spikes & Perimeter Floor Trim (all <= 0.025 Y!) ---
+  parts.push(
+    {
+      geometry: new THREE.TorusGeometry(2.38, 0.036, 6, 36),
+      disposeSource: true,
+      position: [0, 0.009, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.TorusGeometry(1.76, 0.024, 6, 32),
+      disposeSource: true,
+      position: [0, 0.009, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      ...metalMat,
+    },
+    // 4 Cardinal compass floor inlays radiating from center medallion
+    {
+      geometry: new THREE.BoxGeometry(0.14, 0.012, 1.02),
+      disposeSource: true,
+      position: [0, 0.008, -2.86],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(0.14, 0.012, 1.02),
+      disposeSource: true,
+      position: [0, 0.008, 2.86],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(1.02, 0.012, 0.14),
+      disposeSource: true,
+      position: [-2.86, 0.008, 0],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(1.02, 0.012, 0.14),
+      disposeSource: true,
+      position: [2.86, 0.008, 0],
+      ...metalMat,
+    }
+  );
+
+  // Recessed metallic floor border frame & 4 corner diamond floor medallions
+  const floorTrimPos = ARENA_HALF_SIZE - 0.52;
+  const floorTrimSpan = floorTrimPos * 2;
+  parts.push(
+    {
+      geometry: new THREE.BoxGeometry(floorTrimSpan, 0.012, 0.08),
+      disposeSource: true,
+      position: [0, 0.008, -floorTrimPos],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(floorTrimSpan, 0.012, 0.08),
+      disposeSource: true,
+      position: [0, 0.008, floorTrimPos],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(0.08, 0.012, floorTrimSpan),
+      disposeSource: true,
+      position: [-floorTrimPos, 0.008, 0],
+      ...metalMat,
+    },
+    {
+      geometry: new THREE.BoxGeometry(0.08, 0.012, floorTrimSpan),
+      disposeSource: true,
+      position: [floorTrimPos, 0.008, 0],
+      ...metalMat,
+    },
+    ...[
+      [-floorTrimPos, -floorTrimPos],
+      [floorTrimPos, -floorTrimPos],
+      [-floorTrimPos, floorTrimPos],
+      [floorTrimPos, floorTrimPos],
+    ].map(
+      ([fx, fz]): PartSpec => ({
+        geometry: new THREE.BoxGeometry(0.42, 0.014, 0.42),
+        disposeSource: true,
+        position: [fx, 0.009, fz],
+        rotation: [0, Math.PI / 4, 0],
+        ...metalMat,
+      })
+    )
+  );
+
+  // --- 5.6. Heraldic Wall Banners & Inner Buttress Torch Sconces ---
+  const northBanners = [-5.15, 5.15];
+  for (const bx of northBanners) {
+    const bz = -(wallPos - 0.46);
+    parts.push(
+      {
+        geometry: new THREE.CylinderGeometry(0.032, 0.032, 0.74, 6),
+        disposeSource: true,
+        position: [bx, 1.46, bz],
+        rotation: [0, 0, Math.PI / 2],
+        ...metalMat,
+      },
+      {
+        geometry: new THREE.BoxGeometry(0.58, 0.86, 0.045),
+        disposeSource: true,
+        position: [bx, 1.0, bz],
+        ...bannerMat,
+      },
+      {
+        geometry: new THREE.ConeGeometry(0.29, 0.28, 4),
+        disposeSource: true,
+        position: [bx, 0.43, bz],
+        rotation: [Math.PI, Math.PI / 4, 0],
+        ...metalMat,
+      }
+    );
+  }
+  const sideBannerZ = [-5.15, -1.75, 1.75, 5.15];
+  for (const bz of sideBannerZ) {
+    for (const sideSign of [-1, 1]) {
+      const bx = sideSign * (wallPos - 0.46);
+      parts.push(
+        {
+          geometry: new THREE.CylinderGeometry(0.03, 0.03, 0.68, 6),
+          disposeSource: true,
+          position: [bx, 1.34, bz],
+          rotation: [Math.PI / 2, 0, 0],
+          ...metalMat,
+        },
+        {
+          geometry: new THREE.BoxGeometry(0.045, 0.78, 0.54),
+          disposeSource: true,
+          position: [bx, 0.92, bz],
+          ...bannerMat,
+        },
+        {
+          geometry: new THREE.ConeGeometry(0.26, 0.24, 4),
+          disposeSource: true,
+          position: [bx, 0.41, bz],
+          rotation: [Math.PI, Math.PI / 4, 0],
+          ...metalMat,
+        }
+      );
+    }
+  }
+  // Wall Torch Sconces mounted on inner buttress faces
+  for (const offset of buttressOffsets) {
+    // North wall buttress sconces
+    parts.push(
+      {
+        geometry: new THREE.CylinderGeometry(0.11, 0.05, 0.22, 6),
+        disposeSource: true,
+        position: [offset, 1.28, -(wallPos - 0.68)],
+        ...metalMat,
+      },
+      {
+        geometry: new THREE.OctahedronGeometry(0.13, 0),
+        disposeSource: true,
+        position: [offset, 1.48, -(wallPos - 0.68)],
+        ...glowMat,
+      }
+    );
+    // West & East wall buttress sconces
+    for (const s of [-1, 1]) {
+      parts.push(
+        {
+          geometry: new THREE.CylinderGeometry(0.1, 0.05, 0.2, 6),
+          disposeSource: true,
+          position: [s * (wallPos - 0.68), 1.18, offset],
+          ...metalMat,
+        },
+        {
+          geometry: new THREE.OctahedronGeometry(0.12, 0),
+          disposeSource: true,
+          position: [s * (wallPos - 0.68), 1.36, offset],
+          ...glowMat,
+        }
+      );
+    }
+  }
 
   // --- 6. 8 Ornate Perimeter Columns & Watch-Towers with Glowing Braziers ---
   const pillarDefs: Array<{ x: number; z: number; h: number; isCorner: boolean }> = [
@@ -533,13 +824,27 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
         position: [p.x, 0.44 + p.h + 0.12, p.z],
         ...stoneMat,
       },
-      // Brazier bowl
+      // Brazier bowl + 4 metallic cage ribs cradling the glowing core
       {
         geometry: new THREE.CylinderGeometry(0.42, 0.2, 0.32, 8),
         disposeSource: true,
         position: [p.x, 0.44 + p.h + 0.38, p.z],
         ...metalMat,
       },
+      ...[0, 1, 2, 3].map((rIdx): PartSpec => {
+        const ra = (rIdx / 4) * Math.PI * 2 + Math.PI / 4;
+        return {
+          geometry: new THREE.BoxGeometry(0.055, 0.46, 0.055),
+          disposeSource: true,
+          position: [
+            p.x + Math.cos(ra) * 0.34,
+            0.44 + p.h + 0.66,
+            p.z + Math.sin(ra) * 0.34,
+          ],
+          rotation: [Math.sin(ra) * 0.24, 0, -Math.cos(ra) * 0.24],
+          ...metalMat,
+        };
+      }),
       // Glowing fire / crystal core inside brazier
       {
         geometry: new THREE.OctahedronGeometry(p.isCorner ? 0.34 : 0.26, 0),
@@ -548,6 +853,181 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
         ...glowMat,
       }
     );
+  }
+
+  // --- 6.5. Atmospheric Outer Moat / Courtyard Diorama Scenery ---
+  if (biome === 'light') {
+    // Classical outer marble colonnade pillars, entablatures & twin golden North sun-obelisks
+    const colonnadeZ = [-11.5, -5.0, 1.5, 8.0];
+    for (const side of [-1, 1]) {
+      const cx = side * 14.2;
+      for (const cz of colonnadeZ) {
+        parts.push(
+          {
+            geometry: new THREE.BoxGeometry(1.1, 0.42, 1.1),
+            disposeSource: true,
+            position: [cx, -0.17, cz],
+            ...accentMat,
+          },
+          {
+            geometry: new THREE.CylinderGeometry(0.32, 0.38, 4.2, 10),
+            disposeSource: true,
+            position: [cx, 2.1, cz],
+            ...stoneMat,
+          },
+          {
+            geometry: new THREE.BoxGeometry(0.95, 0.26, 0.95),
+            disposeSource: true,
+            position: [cx, 4.3, cz],
+            ...metalMat,
+          }
+        );
+      }
+      // Continuous classical colonnade lintel tying the outer flank columns together
+      parts.push({
+        geometry: new THREE.BoxGeometry(0.86, 0.42, 20.6),
+        disposeSource: true,
+        position: [cx, 4.62, -1.75],
+        ...stoneMat,
+      });
+    }
+    // Twin golden Sun-Obelisks standing guard behind the North Archway
+    for (const ox of [-5.6, 5.6]) {
+      parts.push(
+        {
+          geometry: new THREE.BoxGeometry(1.3, 0.55, 1.3),
+          disposeSource: true,
+          position: [ox, -0.1, -14.0],
+          ...accentMat,
+        },
+        {
+          geometry: new THREE.CylinderGeometry(0.32, 0.52, 4.8, 4),
+          disposeSource: true,
+          position: [ox, 2.55, -14.0],
+          rotation: [0, Math.PI / 4, 0],
+          ...stoneMat,
+        },
+        {
+          geometry: new THREE.ConeGeometry(0.34, 0.85, 4),
+          disposeSource: true,
+          position: [ox, 5.36, -14.0],
+          rotation: [0, Math.PI / 4, 0],
+          ...metalMat,
+        },
+        {
+          geometry: new THREE.OctahedronGeometry(0.28, 0),
+          disposeSource: true,
+          position: [ox, 6.08, -14.0],
+          ...glowMat,
+        }
+      );
+    }
+  } else if (biome === 'mid') {
+    // North & South fortified stone bridge causeways over the moonlit moat + flanking rune menhirs
+    for (const bz of [-13.6, 13.4]) {
+      parts.push(
+        {
+          geometry: new THREE.BoxGeometry(4.2, 0.52, 5.6),
+          disposeSource: true,
+          position: [0, -0.12, bz],
+          ...accentMat,
+        },
+        {
+          geometry: new THREE.BoxGeometry(0.42, 0.82, 5.6),
+          disposeSource: true,
+          position: [-2.05, 0.35, bz],
+          ...stoneMat,
+        },
+        {
+          geometry: new THREE.BoxGeometry(0.42, 0.82, 5.6),
+          disposeSource: true,
+          position: [2.05, 0.35, bz],
+          ...stoneMat,
+        },
+        {
+          geometry: new THREE.OctahedronGeometry(0.2, 0),
+          disposeSource: true,
+          position: [-2.05, 1.02, bz + (bz < 0 ? -1.8 : 1.8)],
+          ...glowMat,
+        },
+        {
+          geometry: new THREE.OctahedronGeometry(0.2, 0),
+          disposeSource: true,
+          position: [2.05, 1.02, bz + (bz < 0 ? -1.8 : 1.8)],
+          ...glowMat,
+        }
+      );
+    }
+    // Weathered standing rune-menhirs rising out of the dark outer water moat
+    const menhirs: Array<[number, number, number, number]> = [
+      [-13.8, -9.2, 3.6, 0.1],
+      [-14.6, -2.5, 2.9, -0.08],
+      [-13.5, 5.4, 3.2, 0.12],
+      [13.8, -8.8, 3.5, -0.1],
+      [14.5, -1.8, 2.8, 0.08],
+      [13.6, 5.8, 3.1, -0.12],
+      [-6.5, -14.2, 3.8, 0.06],
+      [6.5, -14.2, 3.8, -0.06],
+    ];
+    for (const [mx, mz, mh, tilt] of menhirs) {
+      parts.push(
+        {
+          geometry: new THREE.CylinderGeometry(0.32, 0.62, mh, 6),
+          disposeSource: true,
+          position: [mx, mh * 0.5 - 0.35, mz],
+          rotation: [0, mx * 0.3, tilt],
+          ...accentMat,
+        },
+        {
+          geometry: new THREE.OctahedronGeometry(0.22, 0),
+          disposeSource: true,
+          position: [mx, mh - 0.15, mz],
+          ...glowMat,
+        }
+      );
+    }
+  } else {
+    // Dark Arena: 12 jagged obsidian crag spires erupting out of the glowing molten lava moat
+    const crags: Array<[number, number, number, number]> = [
+      [-13.6, -11.4, 4.6, 0.15],
+      [-14.8, -5.2, 3.5, -0.12],
+      [-13.8, 1.6, 4.1, 0.1],
+      [-14.4, 8.4, 3.2, -0.14],
+      [13.6, -11.4, 4.6, -0.15],
+      [14.8, -5.2, 3.5, 0.12],
+      [13.8, 1.6, 4.1, -0.1],
+      [14.4, 8.4, 3.2, 0.14],
+      [-7.8, -14.4, 5.2, 0.08],
+      [-3.2, -15.4, 4.2, -0.1],
+      [3.2, -15.4, 4.2, 0.1],
+      [7.8, -14.4, 5.2, -0.08],
+    ];
+    crags.forEach(([cx, cz, ch, tilt], idx) => {
+      parts.push(
+        {
+          geometry: new THREE.ConeGeometry(0.95 + (idx % 3) * 0.25, ch, 5),
+          disposeSource: true,
+          position: [cx, ch * 0.45 - 0.35, cz],
+          rotation: [0.06, idx * 0.7, tilt],
+          ...accentMat,
+        },
+        {
+          geometry: new THREE.ConeGeometry(0.52, ch * 0.58, 5),
+          disposeSource: true,
+          position: [cx + (cx < 0 ? 0.65 : -0.65), ch * 0.25 - 0.35, cz + 0.5],
+          rotation: [-0.1, idx * 1.1, -tilt * 1.2],
+          ...stoneMat,
+        }
+      );
+      if (idx % 2 === 0) {
+        parts.push({
+          geometry: new THREE.OctahedronGeometry(0.28, 0),
+          disposeSource: true,
+          position: [cx, ch * 0.92 - 0.2, cz],
+          ...glowMat,
+        });
+      }
+    });
   }
 
   // --- 7. Light Temple Volumetric Sun Beams (4 beams merged into 1 draw call!) ---
@@ -579,55 +1059,176 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
 }
 
 /**
- * Shared geometries & materials for Phasing Barriers, Lava Craters, Forged Spike Plates,
- * Mossy River-Stone Water Pools & Destructible Crystal Clusters.
- * All intricate trap accents are pre-baked & merged into minimal draw calls via mergePartSpecs!
+ * Shared biome-matched geometries & materials for Phasing Rune-Obelisks, Lava Craters,
+ * Forged Spike Plates, Mossy River-Stone Water Pools & Destructible Crystal Clusters.
+ * All floor trap bases maintain a compact walkable profile (local max Y <= 0.095) so fighter
+ * HP & cooldown rings remain 100% permanently visible above every trap!
  */
-export function getTrapSharedResources(): TrapSharedGeos {
-  if (cachedTrapGeos) return cachedTrapGeos;
+export function getTrapSharedResources(biome: ArenaBiome = 'dark'): TrapSharedGeos {
+  const existing = cachedTrapGeos.get(biome);
+  if (existing) return existing;
 
-  // --- 1. Sculpted Volcanic Lava Crater (10 basalt boulders + beveled scorched collar + 6 glowing radial magma fissures) ---
-  const lavaCraterParts: PartSpec[] = [
+  // --- Biome Color Palettes (Light = Sun Temple Marble/Gold, Mid = Fortress Granite/Steel, Dark = Volcanic Obsidian) ---
+  const lavaBaseColor =
+    biome === 'light' ? '#a68754' : biome === 'mid' ? '#363d48' : '#1b100e';
+  const lavaLipColor =
+    biome === 'light' ? '#bfa372' : biome === 'mid' ? '#48515e' : '#281715';
+  const basaltPalette =
+    biome === 'light'
+      ? ['#d6c7ae', '#c5b293', '#b8a07c', '#cfc0a4']
+      : biome === 'mid'
+      ? ['#58606c', '#49515c', '#68707d', '#3f4650']
+      : ['#261816', '#33201c', '#1c1210', '#2d1c19'];
+  const lavaCrackColor = biome === 'light' ? '#fde047' : '#ff9d2e';
+  const lavaCrackEmissive = biome === 'light' ? '#f59e0b' : '#ff4500';
+
+  const spikeOuterColor =
+    biome === 'light' ? '#d8cfc0' : biome === 'mid' ? '#525d6b' : '#2a2236';
+  const spikeInnerColor =
+    biome === 'light' ? '#bfb49f' : biome === 'mid' ? '#3e4754' : '#1d1726';
+  const spikeBarColor =
+    biome === 'light' ? '#e5dfd0' : biome === 'mid' ? '#64748b' : '#3d324d';
+  const spikeRivetColor =
+    biome === 'light' ? '#e5b246' : biome === 'mid' ? '#c98c32' : '#c26d2d';
+  const spikeBezelColor =
+    biome === 'light' ? '#d49a2a' : biome === 'mid' ? '#b47828' : '#a85a24';
+  const spikeHoleColor =
+    biome === 'light' ? '#544230' : biome === 'mid' ? '#141b26' : '#090d14';
+
+  const riverStonePalette =
+    biome === 'light'
+      ? ['#d9ceb8', '#c7baa0', '#e3dac8', '#bfb096']
+      : biome === 'mid'
+      ? ['#52606e', '#64748b', '#43505e', '#6b7a8a']
+      : ['#322a3d', '#251e30', '#3d334a', '#2c2436'];
+  const mossColors: [string, string] =
+    biome === 'light'
+      ? ['#3d9960', '#4ea86d']
+      : biome === 'mid'
+      ? ['#2f7a4a', '#3f8f54']
+      : ['#1f5946', '#296d56'];
+  const padColors: [string, string] =
+    biome === 'light'
+      ? ['#349658', '#2c824c']
+      : biome === 'mid'
+      ? ['#2e854b', '#256f40']
+      : ['#21634c', '#1a4f3d'];
+  const petalColor =
+    biome === 'light' ? '#fffbeb' : biome === 'mid' ? '#fbcfe8' : '#e9d5ff';
+  const stamenColor = biome === 'dark' ? '#d8b4fe' : '#fef08a';
+  const stamenEmissive = biome === 'dark' ? '#a855f7' : '#facc15';
+
+  const crystalPlinthColor =
+    biome === 'light' ? '#d8cfc0' : biome === 'mid' ? '#334155' : '#1e1628';
+  const crystalRockColors: [string, string] =
+    biome === 'light'
+      ? ['#c8baa0', '#dfd5c3']
+      : biome === 'mid'
+      ? ['#475569', '#64748b']
+      : ['#2d213b', '#3d2e4f'];
+
+  // --- 0. Carved Hexagonal Rune-Obelisk Monolith Geometry (tiered pedestal + tapered shaft + cornice cap) ---
+  const monolithBodyParts: PartSpec[] = [
     {
-      geometry: new THREE.CylinderGeometry(1.18, 1.32, 0.08, 16),
+      geometry: new THREE.CylinderGeometry(0.82, 0.88, 0.22, 6),
       disposeSource: true,
-      position: [0, 0.025, 0],
-      color: '#1b100e',
-      roughness: 0.94,
-      metalness: 0.08,
-      bumpKind: 'rock',
-      bumpScale: 0.04,
+      position: [0, -0.94, 0],
+      color: '#ffffff',
+      roughness: 0.4,
+      metalness: 0.35,
+      castShadow: true,
       receiveShadow: true,
     },
     {
-      geometry: new THREE.TorusGeometry(1.06, 0.085, 7, 20),
+      geometry: new THREE.CylinderGeometry(0.56, 0.76, 1.72, 6),
       disposeSource: true,
-      position: [0, 0.06, 0],
-      rotation: [Math.PI / 2, 0, 0],
-      color: '#281715',
-      roughness: 0.94,
-      metalness: 0.08,
-      bumpKind: 'rock',
-      bumpScale: 0.04,
+      position: [0, 0.02, 0],
+      color: '#ffffff',
+      roughness: 0.4,
+      metalness: 0.35,
+      castShadow: true,
+      receiveShadow: true,
+    },
+    {
+      geometry: new THREE.CylinderGeometry(0.68, 0.56, 0.18, 6),
+      disposeSource: true,
+      position: [0, 0.94, 0],
+      color: '#ffffff',
+      roughness: 0.4,
+      metalness: 0.35,
       castShadow: true,
       receiveShadow: true,
     },
   ];
-  const basaltPalette = ['#261816', '#33201c', '#1c1210', '#2d1c19'];
+  const mergedMonolithColumn = mergePartSpecs(monolithBodyParts)[0].geometry;
+
+  // 3 Vertical recessed glowing rune inlay strips + top crown collar (1 draw call, shared crownMat)
+  const monolithRuneParts: PartSpec[] = [
+    ...[0, 1, 2].map((i): PartSpec => {
+      const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+      return {
+        geometry: new THREE.BoxGeometry(0.085, 1.38, 0.06),
+        disposeSource: true,
+        position: [Math.cos(a) * 0.61, 0.02, Math.sin(a) * 0.61],
+        rotation: [0, -a + Math.PI / 2, 0],
+        color: '#ffffff',
+        emissive: '#ffffff',
+        emissiveIntensity: 1.5,
+      };
+    }),
+    {
+      geometry: new THREE.TorusGeometry(0.46, 0.045, 6, 6),
+      disposeSource: true,
+      position: [0, 1.02, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      color: '#ffffff',
+      emissive: '#ffffff',
+      emissiveIntensity: 1.5,
+    },
+  ];
+  const mergedMonolithRunes = mergePartSpecs(monolithRuneParts)[0].geometry;
+
+  // --- 1. Sculpted Volcanic / Sun-Temple Lava Crater (compact <= 0.095 local Y!) ---
+  const lavaCraterParts: PartSpec[] = [
+    {
+      geometry: new THREE.CylinderGeometry(1.18, 1.32, 0.042, 16),
+      disposeSource: true,
+      position: [0, 0.018, 0],
+      color: lavaBaseColor,
+      roughness: biome === 'light' ? 0.68 : 0.92,
+      metalness: biome === 'light' ? 0.16 : 0.08,
+      bumpKind: 'rock',
+      bumpScale: 0.035,
+      receiveShadow: true,
+    },
+    {
+      geometry: new THREE.TorusGeometry(1.06, 0.044, 7, 20),
+      disposeSource: true,
+      position: [0, 0.038, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      color: lavaLipColor,
+      roughness: biome === 'light' ? 0.68 : 0.92,
+      metalness: biome === 'light' ? 0.16 : 0.08,
+      bumpKind: 'rock',
+      bumpScale: 0.035,
+      castShadow: true,
+      receiveShadow: true,
+    },
+  ];
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + (i % 2 === 0 ? 0.08 : -0.06);
     const r = 1.07 + (i % 3) * 0.05;
-    const size = 0.23 + (i % 3) * 0.045;
+    const size = 0.21 + (i % 3) * 0.035;
     lavaCraterParts.push({
       geometry: getSculptedRockGeo(311 + i * 13, size, 1),
-      position: [Math.cos(a) * r, 0.09 + (i % 2) * 0.035, Math.sin(a) * r],
-      rotation: [(i % 3) * 0.25, a + 0.5, ((i + 1) % 3) * 0.18],
-      scale: [1.18, 0.58 + (i % 3) * 0.12, 0.92],
+      position: [Math.cos(a) * r, 0.026 + (i % 2) * 0.006, Math.sin(a) * r],
+      rotation: [0, a + 0.5, 0],
+      scale: [1.22, 0.2 + (i % 3) * 0.025, 0.96],
       color: basaltPalette[i % basaltPalette.length],
-      roughness: 0.94,
-      metalness: 0.08,
+      roughness: biome === 'light' ? 0.68 : 0.92,
+      metalness: biome === 'light' ? 0.16 : 0.08,
       bumpKind: 'rock',
-      bumpScale: 0.04,
+      bumpScale: 0.035,
       castShadow: true,
       receiveShadow: true,
     });
@@ -635,12 +1236,12 @@ export function getTrapSharedResources(): TrapSharedGeos {
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + 0.26;
     lavaCraterParts.push({
-      geometry: new THREE.BoxGeometry(0.065, 0.032, 0.52),
+      geometry: new THREE.BoxGeometry(0.068, 0.022, 0.5),
       disposeSource: true,
-      position: [Math.cos(a) * 1.03, 0.056, Math.sin(a) * 1.03],
+      position: [Math.cos(a) * 1.03, 0.042, Math.sin(a) * 1.03],
       rotation: [0, -a + Math.PI / 2, 0],
-      color: '#ff9d2e',
-      emissive: '#ff4500',
+      color: lavaCrackColor,
+      emissive: lavaCrackEmissive,
       emissiveIntensity: 2.0,
       toneMapped: false,
     });
@@ -653,7 +1254,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
       geometry: new THREE.ConeGeometry(0.76, 1.95, 10, 1, true),
       disposeSource: true,
       position: [0, 0.98, 0],
-      color: '#ff5e00',
+      color: biome === 'light' ? '#fb923c' : '#ff5e00',
       emissive: '#ff4500',
       emissiveIntensity: 2.4,
       transparent: true,
@@ -745,7 +1346,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
     toneMapped: false,
   });
 
-  // --- 2. Forged Iron & Brass Spike Plate (beveled octagon, 8 brass rivets, grate crossbars, 9 recessed sockets & 9 forged blades) ---
+  // --- 2. Biome-Matched Forged Spike Plate (compact <= 0.072 local Y!) ---
   const spikePositions: Array<[number, number, boolean]> = [
     [0, 0, true],
     [-0.42, -0.42, false],
@@ -759,57 +1360,54 @@ export function getTrapSharedResources(): TrapSharedGeos {
   ];
 
   const spikeBaseParts: PartSpec[] = [
-    // Beveled forged-iron octagonal main frame
     {
-      geometry: new THREE.CylinderGeometry(1.07, 1.16, 0.075, 8),
+      geometry: new THREE.CylinderGeometry(1.07, 1.16, 0.044, 8),
       disposeSource: true,
-      position: [0, 0.032, 0],
+      position: [0, 0.022, 0],
       rotation: [0, Math.PI / 8, 0],
-      color: '#334155',
-      metalness: 0.84,
+      color: spikeOuterColor,
+      metalness: biome === 'light' ? 0.62 : 0.84,
       roughness: 0.34,
       bumpKind: 'armor',
-      bumpScale: 0.025,
+      bumpScale: 0.022,
       receiveShadow: true,
     },
-    // Recessed darker iron inner plate
     {
-      geometry: new THREE.CylinderGeometry(0.92, 0.95, 0.026, 8),
+      geometry: new THREE.CylinderGeometry(0.92, 0.95, 0.016, 8),
       disposeSource: true,
-      position: [0, 0.068, 0],
+      position: [0, 0.044, 0],
       rotation: [0, Math.PI / 8, 0],
-      color: '#1e293b',
-      metalness: 0.84,
+      color: spikeInnerColor,
+      metalness: biome === 'light' ? 0.62 : 0.84,
       roughness: 0.34,
       bumpKind: 'armor',
-      bumpScale: 0.025,
+      bumpScale: 0.022,
       receiveShadow: true,
     },
-    // Crossed iron grate ribs
     ...[0, Math.PI / 2, Math.PI / 4, -Math.PI / 4].map(
       (rotY, i): PartSpec => ({
-        geometry: new THREE.BoxGeometry(i < 2 ? 1.82 : 1.72, 0.022, 0.052),
+        geometry: new THREE.BoxGeometry(i < 2 ? 1.82 : 1.72, 0.014, 0.052),
         disposeSource: true,
-        position: [0, 0.078, 0],
+        position: [0, 0.051, 0],
         rotation: [0, rotY, 0],
-        color: '#475569',
-        metalness: 0.84,
+        color: spikeBarColor,
+        metalness: biome === 'light' ? 0.62 : 0.84,
         roughness: 0.34,
         bumpKind: 'armor',
-        bumpScale: 0.025,
+        bumpScale: 0.022,
         receiveShadow: true,
       })
     ),
   ];
 
-  // 8 Antique bronze/brass rivets around octagonal rim
+  // 8 Gold/Bronze rivets around octagonal rim
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
     spikeBaseParts.push({
-      geometry: new THREE.CylinderGeometry(0.048, 0.066, 0.042, 8),
+      geometry: new THREE.CylinderGeometry(0.048, 0.064, 0.026, 8),
       disposeSource: true,
-      position: [Math.cos(a) * 0.98, 0.082, Math.sin(a) * 0.98],
-      color: '#d99b38',
+      position: [Math.cos(a) * 0.98, 0.056, Math.sin(a) * 0.98],
+      color: spikeRivetColor,
       metalness: 0.9,
       roughness: 0.24,
       castShadow: true,
@@ -817,24 +1415,24 @@ export function getTrapSharedResources(): TrapSharedGeos {
     });
   }
 
-  // 9 Dark recessed spike ports with raised bronze bezels
+  // 9 Recessed spike ports with raised metallic bezels
   for (const [sx, sz, isCenter] of spikePositions) {
     const holeR = isCenter ? 0.135 : 0.105;
     spikeBaseParts.push(
       {
-        geometry: new THREE.CylinderGeometry(holeR, holeR, 0.016, 8),
+        geometry: new THREE.CylinderGeometry(holeR, holeR, 0.012, 8),
         disposeSource: true,
-        position: [sx, 0.078, sz],
-        color: '#090d14',
-        metalness: 0.12,
-        roughness: 0.95,
+        position: [sx, 0.052, sz],
+        color: spikeHoleColor,
+        metalness: 0.16,
+        roughness: 0.92,
       },
       {
-        geometry: new THREE.TorusGeometry(holeR + 0.018, 0.022, 6, 10),
+        geometry: new THREE.TorusGeometry(holeR + 0.016, 0.016, 6, 10),
         disposeSource: true,
-        position: [sx, 0.084, sz],
+        position: [sx, 0.056, sz],
         rotation: [Math.PI / 2, 0, 0],
-        color: '#b47828',
+        color: spikeBezelColor,
         metalness: 0.9,
         roughness: 0.24,
         castShadow: true,
@@ -844,7 +1442,9 @@ export function getTrapSharedResources(): TrapSharedGeos {
   }
   const spikeBaseMeshes = mergePartSpecs(spikeBaseParts);
 
-  // 9 Forged square-blade steel spikes (base collar + blade + honed bright tip) merged into 1 single draw call!
+  // 9 Forged square-blade steel/gilded spikes merged into 1 draw call!
+  const spikeCollarColor = biome === 'light' ? '#c99b42' : '#64748b';
+  const spikeBladeColor = biome === 'light' ? '#f3ecd8' : '#cbd5e1';
   const spikeParts: PartSpec[] = [];
   for (const [sx, sz, isCenter] of spikePositions) {
     const h = isCenter ? 1.06 : 0.88;
@@ -854,7 +1454,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
         geometry: new THREE.CylinderGeometry(baseR * 0.86, baseR * 1.04, 0.15, 6),
         disposeSource: true,
         position: [sx, -h * 0.42, sz],
-        color: '#64748b',
+        color: spikeCollarColor,
         metalness: 0.92,
         roughness: 0.18,
         castShadow: true,
@@ -864,7 +1464,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
         disposeSource: true,
         position: [sx, 0, sz],
         rotation: [0, Math.PI / 4, 0],
-        color: '#cbd5e1',
+        color: spikeBladeColor,
         metalness: 0.92,
         roughness: 0.18,
         castShadow: true,
@@ -874,7 +1474,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
         disposeSource: true,
         position: [sx, h * 0.3, sz],
         rotation: [0, Math.PI / 4, 0],
-        color: '#f8fafc',
+        color: '#ffffff',
         metalness: 0.92,
         roughness: 0.18,
         castShadow: true,
@@ -883,35 +1483,33 @@ export function getTrapSharedResources(): TrapSharedGeos {
   }
   const mergedSpikes = mergePartSpecs(spikeParts)[0];
 
-  // --- 3. Mossy River-Stone Water / Mire Basin (12 rounded stones + moss cushions + 3 notched lily pads + blossom + 4 reeds) ---
+  // --- 3. Biome-Matched River-Stone Water / Spring Basin (stones & pads <= 0.092 local Y!) ---
   const waterRimParts: PartSpec[] = [];
-  const riverStonePalette = ['#4b5a69', '#5a6875', '#3e4d5a', '#64748b'];
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2 + (i % 2 === 0 ? 0.07 : -0.05);
     const r = 1.46 + (i % 3) * 0.07;
-    const stoneSize = 0.23 + (i % 3) * 0.045;
+    const stoneSize = 0.22 + (i % 3) * 0.035;
     waterRimParts.push({
       geometry: getSculptedRockGeo(521 + i * 17, stoneSize, 1),
-      position: [Math.cos(a) * r, 0.055 + (i % 2) * 0.02, Math.sin(a) * r],
-      rotation: [0.1, a + 0.4, 0.08],
-      scale: [1.3, 0.42 + (i % 2) * 0.1, 0.95],
+      position: [Math.cos(a) * r, 0.024 + (i % 2) * 0.006, Math.sin(a) * r],
+      rotation: [0, a + 0.4, 0],
+      scale: [1.3, 0.19 + (i % 2) * 0.035, 0.96],
       color: riverStonePalette[i % riverStonePalette.length],
-      roughness: 0.86,
+      roughness: biome === 'light' ? 0.62 : 0.86,
       metalness: 0.06,
       bumpKind: 'rock',
-      bumpScale: 0.03,
+      bumpScale: 0.028,
       castShadow: true,
       receiveShadow: true,
     });
 
-    // Organic moss cushions clinging to every second river stone
     if (i % 2 === 0) {
       waterRimParts.push({
-        geometry: new THREE.SphereGeometry(0.14 + (i % 3) * 0.025, 7, 5),
+        geometry: new THREE.SphereGeometry(0.13 + (i % 3) * 0.02, 7, 5),
         disposeSource: true,
-        position: [Math.cos(a) * (r - 0.08), 0.115, Math.sin(a) * (r - 0.08)],
-        scale: [1.25, 0.35, 1.0],
-        color: i % 4 === 0 ? '#2f7a4a' : '#3f8f54',
+        position: [Math.cos(a) * (r - 0.08), 0.062, Math.sin(a) * (r - 0.08)],
+        scale: [1.22, 0.2, 0.98],
+        color: i % 4 === 0 ? mossColors[0] : mossColors[1],
         roughness: 0.92,
         metalness: 0.02,
         receiveShadow: true,
@@ -919,7 +1517,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
     }
   }
 
-  // 3 Floating notched lily pads on the water surface
+  // 3 Floating notched lily pads + delicate biome blossom
   const lilyPads: Array<{ x: number; z: number; r: number; rot: number; hasFlower: boolean }> = [
     { x: 0.78, z: -0.62, r: 0.25, rot: 0.7, hasFlower: true },
     { x: -0.92, z: 0.46, r: 0.22, rot: 2.5, hasFlower: false },
@@ -927,11 +1525,11 @@ export function getTrapSharedResources(): TrapSharedGeos {
   ];
   for (const pad of lilyPads) {
     waterRimParts.push({
-      geometry: new THREE.CylinderGeometry(pad.r, pad.r, 0.016, 12, 1, false, 0.28, Math.PI * 1.84),
+      geometry: new THREE.CylinderGeometry(pad.r, pad.r, 0.012, 12, 1, false, 0.28, Math.PI * 1.84),
       disposeSource: true,
-      position: [pad.x, 0.044, pad.z],
+      position: [pad.x, 0.036, pad.z],
       rotation: [0, pad.rot, 0],
-      color: pad.hasFlower ? '#2e854b' : '#256f40',
+      color: pad.hasFlower ? padColors[0] : padColors[1],
       roughness: 0.68,
       metalness: 0.04,
       receiveShadow: true,
@@ -940,50 +1538,50 @@ export function getTrapSharedResources(): TrapSharedGeos {
       for (let p = 0; p < 6; p++) {
         const pa = (p / 6) * Math.PI * 2;
         waterRimParts.push({
-          geometry: new THREE.ConeGeometry(0.04, 0.12, 4),
+          geometry: new THREE.ConeGeometry(0.038, 0.095, 4),
           disposeSource: true,
-          position: [pad.x + Math.cos(pa) * 0.045, 0.08, pad.z + Math.sin(pa) * 0.045],
-          rotation: [Math.sin(pa) * 0.65, -pa, -Math.cos(pa) * 0.65],
-          color: '#fbcfe8',
+          position: [pad.x + Math.cos(pa) * 0.042, 0.062, pad.z + Math.sin(pa) * 0.042],
+          rotation: [Math.sin(pa) * 0.72, -pa, -Math.cos(pa) * 0.72],
+          color: petalColor,
           roughness: 0.55,
           metalness: 0.02,
         });
       }
       waterRimParts.push({
-        geometry: new THREE.SphereGeometry(0.036, 7, 6),
+        geometry: new THREE.SphereGeometry(0.032, 7, 6),
         disposeSource: true,
-        position: [pad.x, 0.095, pad.z],
-        color: '#fef08a',
-        emissive: '#facc15',
+        position: [pad.x, 0.072, pad.z],
+        color: stamenColor,
+        emissive: stamenEmissive,
         emissiveIntensity: 1.3,
         toneMapped: false,
       });
     }
   }
 
-  // 4 Slender marsh reed stalks & cattails clustered at two bank points
+  // 4 Slender marsh reed stalks & cattails on outer bank perimeter
   const reeds: Array<{ a: number; r: number; h: number; lean: number }> = [
-    { a: -2.42, r: 1.48, h: 0.72, lean: 0.14 },
-    { a: -2.26, r: 1.54, h: 0.58, lean: 0.2 },
-    { a: 0.58, r: 1.52, h: 0.68, lean: 0.16 },
-    { a: 0.74, r: 1.47, h: 0.52, lean: 0.12 },
+    { a: -2.42, r: 1.54, h: 0.62, lean: 0.16 },
+    { a: -2.26, r: 1.58, h: 0.5, lean: 0.22 },
+    { a: 0.58, r: 1.56, h: 0.58, lean: 0.18 },
+    { a: 0.74, r: 1.54, h: 0.46, lean: 0.14 },
   ];
   for (const reed of reeds) {
     const rx = Math.cos(reed.a) * reed.r;
     const rz = Math.sin(reed.a) * reed.r;
     waterRimParts.push(
       {
-        geometry: new THREE.CylinderGeometry(0.015, 0.024, reed.h, 5),
+        geometry: new THREE.CylinderGeometry(0.015, 0.022, reed.h, 5),
         disposeSource: true,
         position: [rx, reed.h * 0.5, rz],
         rotation: [Math.sin(reed.a) * reed.lean, 0, -Math.cos(reed.a) * reed.lean],
-        color: '#3f6e3a',
+        color: biome === 'dark' ? '#2c4f3d' : '#3f6e3a',
         roughness: 0.85,
         metalness: 0.02,
         castShadow: true,
       },
       {
-        geometry: new THREE.CapsuleGeometry(0.032, 0.12, 4, 6),
+        geometry: new THREE.CapsuleGeometry(0.03, 0.11, 4, 6),
         disposeSource: true,
         position: [
           rx + Math.cos(reed.a) * reed.lean * reed.h * 0.62,
@@ -991,7 +1589,7 @@ export function getTrapSharedResources(): TrapSharedGeos {
           rz + Math.sin(reed.a) * reed.lean * reed.h * 0.62,
         ],
         rotation: [Math.sin(reed.a) * reed.lean, 0, -Math.cos(reed.a) * reed.lean],
-        color: '#5c3a21',
+        color: biome === 'light' ? '#7c5634' : '#5c3a21',
         roughness: 0.92,
         metalness: 0.02,
         castShadow: true,
@@ -1000,31 +1598,31 @@ export function getTrapSharedResources(): TrapSharedGeos {
   }
   const waterRimMeshes = mergePartSpecs(waterRimParts);
 
-  // --- 4. Destructible Crystal Pedestal & 5-Shard Faceted Cluster ---
+  // --- 4. Biome-Matched Destructible Crystal Pedestal & 5-Shard Faceted Cluster ---
   const crystalBaseParts: PartSpec[] = [
     {
-      geometry: new THREE.CylinderGeometry(0.54, 0.66, 0.15, 7),
+      geometry: new THREE.CylinderGeometry(0.54, 0.66, 0.14, 7),
       disposeSource: true,
-      position: [0, 0.075, 0],
-      color: '#1e293b',
-      roughness: 0.88,
+      position: [0, 0.07, 0],
+      color: crystalPlinthColor,
+      roughness: biome === 'light' ? 0.52 : 0.88,
       metalness: 0.15,
       bumpKind: 'rock',
-      bumpScale: 0.03,
+      bumpScale: 0.028,
       castShadow: true,
       receiveShadow: true,
     },
     ...[0, 1, 2, 3, 4].map((i): PartSpec => {
       const a = (i / 5) * Math.PI * 2 + 0.3;
       return {
-        geometry: getSculptedRockGeo(711 + i * 19, 0.19, 1),
-        position: [Math.cos(a) * 0.44, 0.11, Math.sin(a) * 0.44],
-        scale: [1.1, 0.72, 0.95],
-        color: i % 2 === 0 ? '#334155' : '#475569',
-        roughness: 0.88,
+        geometry: getSculptedRockGeo(711 + i * 19, 0.18, 1),
+        position: [Math.cos(a) * 0.44, 0.1, Math.sin(a) * 0.44],
+        scale: [1.1, 0.68, 0.95],
+        color: i % 2 === 0 ? crystalRockColors[0] : crystalRockColors[1],
+        roughness: biome === 'light' ? 0.52 : 0.88,
         metalness: 0.15,
         bumpKind: 'rock',
-        bumpScale: 0.03,
+        bumpScale: 0.028,
         castShadow: true,
         receiveShadow: true,
       };
@@ -1032,9 +1630,9 @@ export function getTrapSharedResources(): TrapSharedGeos {
     {
       geometry: new THREE.TorusGeometry(0.49, 0.028, 6, 14),
       disposeSource: true,
-      position: [0, 0.145, 0],
+      position: [0, 0.14, 0],
       rotation: [Math.PI / 2, 0, 0],
-      color: '#7dd3fc',
+      color: biome === 'light' ? '#bae6fd' : '#7dd3fc',
       emissive: '#38bdf8',
       emissiveIntensity: 1.45,
       toneMapped: false,
@@ -1129,10 +1727,12 @@ export function getTrapSharedResources(): TrapSharedGeos {
   ];
   const mergedCrystal = mergePartSpecs(crystalParts)[0];
 
-  cachedTrapGeos = {
+  const bundle: TrapSharedGeos = {
+    biome,
     socketRing: new THREE.RingGeometry(0.74, 0.92, 6),
     socketRingInner: new THREE.RingGeometry(0.46, 0.56, 6),
-    monolithColumn: new THREE.CylinderGeometry(0.61, 0.78, 2.1, 6),
+    monolithColumn: mergedMonolithColumn,
+    monolithRuneStrips: mergedMonolithRunes,
     monolithCrown: new THREE.OctahedronGeometry(0.28, 0),
     lavaCraterMeshes,
     lavaCore: new THREE.CircleGeometry(1.04, 24),
@@ -1152,7 +1752,8 @@ export function getTrapSharedResources(): TrapSharedGeos {
     crystalCluster: mergedCrystal.geometry,
   };
 
-  return cachedTrapGeos;
+  cachedTrapGeos.set(biome, bundle);
+  return bundle;
 }
 
 /**
@@ -1642,18 +2243,17 @@ export function disposeArenaCache(): void {
   cachedBoardFrame = null;
   cachedArenaBiomes.clear();
   cachedProjectiles.clear();
-  if (cachedTrapGeos) {
-    cachedTrapGeos.socketRing.dispose();
-    cachedTrapGeos.socketRingInner.dispose();
-    cachedTrapGeos.monolithColumn.dispose();
-    cachedTrapGeos.monolithCrown.dispose();
-    cachedTrapGeos.lavaCore.dispose();
-    cachedTrapGeos.lavaWarnRing.dispose();
-    cachedTrapGeos.lavaPlumeOuterMat.dispose();
-    cachedTrapGeos.lavaPlumeInnerMat.dispose();
-    cachedTrapGeos.spikeWarnRing.dispose();
-    cachedTrapGeos.waterDisc.dispose();
-    cachedTrapGeos.waterOverlayDisc.dispose();
-    cachedTrapGeos = null;
-  }
+  cachedTrapGeos.forEach((trap) => {
+    trap.socketRing.dispose();
+    trap.socketRingInner.dispose();
+    trap.monolithCrown.dispose();
+    trap.lavaCore.dispose();
+    trap.lavaWarnRing.dispose();
+    trap.lavaPlumeOuterMat.dispose();
+    trap.lavaPlumeInnerMat.dispose();
+    trap.spikeWarnRing.dispose();
+    trap.waterDisc.dispose();
+    trap.waterOverlayDisc.dispose();
+  });
+  cachedTrapGeos.clear();
 }

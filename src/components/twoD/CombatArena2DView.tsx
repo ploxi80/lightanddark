@@ -79,18 +79,72 @@ function buildStaticArenaBackdrop(
   const toX = (wx: number) => cx + wx * scale;
   const toY = (wz: number) => cy + wz * scale;
 
-  // 1. Outer Moat / Courtyard
+  // 1. Outer Moat / Courtyard Diorama
   ctx.fillStyle =
-    biome === 'light' ? '#cfc2a8' : biome === 'mid' ? '#18202b' : '#4a1106';
+    biome === 'light' ? '#d4c6ab' : biome === 'mid' ? '#121d2b' : '#4a1106';
   ctx.fillRect(0, 0, sizePx, sizePx);
 
-  if (biome === 'dark') {
+  const outerRand = seededRand(biome === 'light' ? 8101 : biome === 'mid' ? 8102 : 8103);
+  if (biome === 'light') {
+    // Sunlit travertine courtyard paving tiles
+    const pStep = sizePx / 16;
+    for (let r = 0; r < 16; r++) {
+      for (let c = 0; c < 16; c++) {
+        const s = (outerRand() - 0.5) * 14;
+        ctx.fillStyle = `rgb(${222 + s}, ${210 + s}, ${186 + s})`;
+        ctx.fillRect(c * pStep + 1, r * pStep + 1, pStep - 2, pStep - 2);
+        ctx.strokeStyle = 'rgba(196, 154, 72, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(c * pStep + 3, r * pStep + 3, pStep - 6, pStep - 6);
+      }
+    }
+  } else if (biome === 'mid') {
+    // Moonlit fortress water moat with subtle ripples & North/South stone causeways
+    const moatGrad = ctx.createRadialGradient(cx, cy, sizePx * 0.34, cx, cy, sizePx * 0.62);
+    moatGrad.addColorStop(0, '#182b3d');
+    moatGrad.addColorStop(1, '#0c141f');
+    ctx.fillStyle = moatGrad;
+    ctx.fillRect(0, 0, sizePx, sizePx);
+
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.16)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 24; i++) {
+      const rx = outerRand() * sizePx;
+      const ry = outerRand() * sizePx;
+      ctx.beginPath();
+      ctx.arc(rx, ry, (0.3 + outerRand() * 0.5) * scale, outerRand() * 3, outerRand() * 3 + 1.4);
+      ctx.stroke();
+    }
+    // North & South fortified bridge causeways
+    const bridgeW = 3.8 * scale;
+    ctx.fillStyle = '#47505c';
+    ctx.strokeStyle = '#8c7a5b';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(cx - bridgeW / 2, 0, bridgeW, toY(-ARENA_HALF_SIZE));
+    ctx.strokeRect(cx - bridgeW / 2, 0, bridgeW, toY(-ARENA_HALF_SIZE));
+    ctx.fillRect(cx - bridgeW / 2, toY(ARENA_HALF_SIZE), bridgeW, sizePx - toY(ARENA_HALF_SIZE));
+    ctx.strokeRect(cx - bridgeW / 2, toY(ARENA_HALF_SIZE), bridgeW, sizePx - toY(ARENA_HALF_SIZE));
+  } else {
+    // Glowing volcanic magma moat with molten veins & outer obsidian crags
     const magma = ctx.createRadialGradient(cx, cy, sizePx * 0.32, cx, cy, sizePx * 0.56);
-    magma.addColorStop(0, '#9a2008');
-    magma.addColorStop(0.6, '#5c1205');
+    magma.addColorStop(0, '#b52408');
+    magma.addColorStop(0.55, '#681406');
     magma.addColorStop(1, '#260703');
     ctx.fillStyle = magma;
     ctx.fillRect(0, 0, sizePx, sizePx);
+
+    for (let i = 0; i < 18; i++) {
+      const mx = outerRand() * sizePx;
+      const my = outerRand() * sizePx;
+      const mr = (0.45 + outerRand() * 0.75) * scale;
+      const mg = ctx.createRadialGradient(mx, my, 1, mx, my, mr);
+      mg.addColorStop(0, i % 2 === 0 ? 'rgba(254, 215, 102, 0.48)' : 'rgba(249, 115, 22, 0.42)');
+      mg.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // 2. Playable Arena Floor + Beveled Flagstones
@@ -151,23 +205,70 @@ function buildStaticArenaBackdrop(
     }
   }
 
-  // Engraved Center Battle Medallion
+  // Engraved Center Battle Medallion + Metallic Compass Spikes & Perimeter Floor Trim
   const medColor =
     biome === 'light'
-      ? 'rgba(202, 152, 54, 0.38)'
+      ? 'rgba(202, 152, 54, 0.46)'
       : biome === 'mid'
-      ? 'rgba(125, 211, 252, 0.3)'
-      : 'rgba(244, 63, 94, 0.34)';
+      ? 'rgba(125, 211, 252, 0.34)'
+      : 'rgba(244, 63, 94, 0.4)';
+  const floorTrimMetal =
+    biome === 'light'
+      ? 'rgba(218, 168, 62, 0.55)'
+      : biome === 'mid'
+      ? 'rgba(148, 132, 102, 0.42)'
+      : 'rgba(185, 28, 28, 0.48)';
+
+  // Continuous inset metallic floor border & 4 corner diamond plaques
+  const insetPx = 0.52 * scale;
+  ctx.strokeStyle = floorTrimMetal;
+  ctx.lineWidth = Math.max(1.4, scale * 0.07);
+  ctx.strokeRect(
+    floorLeft + insetPx,
+    floorTop + insetPx,
+    floorPx - insetPx * 2,
+    floorPx - insetPx * 2
+  );
+  ctx.fillStyle = floorTrimMetal;
+  const cornerPts: Array<[number, number]> = [
+    [floorLeft + insetPx, floorTop + insetPx],
+    [floorLeft + floorPx - insetPx, floorTop + insetPx],
+    [floorLeft + insetPx, floorTop + floorPx - insetPx],
+    [floorLeft + floorPx - insetPx, floorTop + floorPx - insetPx],
+  ];
+  for (const [cpx, cpy] of cornerPts) {
+    const cr = 0.24 * scale;
+    ctx.beginPath();
+    ctx.moveTo(cpx, cpy - cr);
+    ctx.lineTo(cpx + cr, cpy);
+    ctx.lineTo(cpx, cpy + cr);
+    ctx.lineTo(cpx - cr, cpy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   ctx.strokeStyle = medColor;
-  ctx.lineWidth = Math.max(1.5, scale * 0.08);
+  ctx.lineWidth = Math.max(1.6, scale * 0.09);
   ctx.beginPath();
-  ctx.arc(cx, cy, 2.35 * scale, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 2.38 * scale, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.lineWidth = Math.max(1, scale * 0.05);
+  ctx.lineWidth = Math.max(1.1, scale * 0.055);
   ctx.beginPath();
-  ctx.arc(cx, cy, 1.8 * scale, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 1.76 * scale, 0, Math.PI * 2);
   ctx.stroke();
+  // 4 Cardinal compass floor inlays radiating from center medallion
+  ctx.strokeStyle = floorTrimMetal;
+  ctx.lineWidth = Math.max(1.8, scale * 0.09);
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 2.38 * scale, cy + Math.sin(a) * 2.38 * scale);
+    ctx.lineTo(cx + Math.cos(a) * 3.35 * scale, cy + Math.sin(a) * 3.35 * scale);
+    ctx.stroke();
+  }
   // 8-point center arcane star
+  ctx.strokeStyle = medColor;
+  ctx.lineWidth = Math.max(1, scale * 0.05);
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
     const a1 = (i * Math.PI) / 4;
@@ -262,27 +363,64 @@ function buildStaticArenaBackdrop(
     ctx.strokeRect(outerLeft - bd * 0.18, by - bw / 2, bd, bw);
     ctx.fillRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
     ctx.strokeRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
+    // Glowing buttress torch sconce gems on N/W/E inner walls
+    ctx.fillStyle = runeGlow;
+    ctx.beginPath();
+    ctx.arc(bx, floorTop - wallThick * 0.08, Math.max(2, scale * 0.12), 0, Math.PI * 2);
+    ctx.arc(floorLeft - wallThick * 0.08, by, Math.max(2, scale * 0.12), 0, Math.PI * 2);
+    ctx.arc(floorLeft + floorPx + wallThick * 0.08, by, Math.max(2, scale * 0.12), 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Monumental North Archway Gate Header
-  const gateW = 4.6 * scale;
-  const gateH = 1.25 * scale;
+  // Heraldic Wall Banner Accents draped along N / W / E wall bays
+  const bannerFill =
+    biome === 'light' ? '#f5ecd4' : biome === 'mid' ? '#2c4d4a' : '#7f1d1d';
+  ctx.fillStyle = bannerFill;
+  ctx.strokeStyle = trimColor;
+  ctx.lineWidth = 1.2;
+  for (const bxWorld of [-5.15, 5.15]) {
+    const px = toX(bxWorld);
+    ctx.fillRect(px - 0.34 * scale, floorTop - wallThick * 0.36, 0.68 * scale, 0.34 * scale);
+    ctx.strokeRect(px - 0.34 * scale, floorTop - wallThick * 0.36, 0.68 * scale, 0.34 * scale);
+  }
+  for (const bzWorld of [-5.15, -1.75, 1.75, 5.15]) {
+    const py = toY(bzWorld);
+    ctx.fillRect(floorLeft - wallThick * 0.36, py - 0.32 * scale, 0.34 * scale, 0.64 * scale);
+    ctx.strokeRect(floorLeft - wallThick * 0.36, py - 0.32 * scale, 0.34 * scale, 0.64 * scale);
+    ctx.fillRect(floorLeft + floorPx + wallThick * 0.02, py - 0.32 * scale, 0.34 * scale, 0.64 * scale);
+    ctx.strokeRect(floorLeft + floorPx + wallThick * 0.02, py - 0.32 * scale, 0.34 * scale, 0.64 * scale);
+  }
+
+  // Monumental North Archway Gate Header with Flanking Shields & Sconces
+  const gateW = 4.9 * scale;
+  const gateH = 1.32 * scale;
   ctx.fillStyle = accentColor;
   ctx.strokeStyle = trimColor;
   ctx.lineWidth = 2;
   ctx.fillRect(cx - gateW / 2, outerTop - gateH * 0.35, gateW, gateH);
   ctx.strokeRect(cx - gateW / 2, outerTop - gateH * 0.35, gateW, gateH);
+  // Twin flanking heraldic shields
+  for (const sxOff of [-2.05 * scale, 2.05 * scale]) {
+    ctx.fillStyle = trimColor;
+    ctx.beginPath();
+    ctx.arc(cx + sxOff, outerTop + gateH * 0.25, 0.34 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = runeGlow;
+    ctx.beginPath();
+    ctx.arc(cx + sxOff, outerTop + gateH * 0.25, 0.14 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
   // Glowing archway keystone diamond
   ctx.fillStyle = runeGlow;
   ctx.beginPath();
-  ctx.moveTo(cx, outerTop - gateH * 0.12);
-  ctx.lineTo(cx + 0.35 * scale, outerTop + gateH * 0.25);
-  ctx.lineTo(cx, outerTop + gateH * 0.62);
-  ctx.lineTo(cx - 0.35 * scale, outerTop + gateH * 0.25);
+  ctx.moveTo(cx, outerTop - gateH * 0.14);
+  ctx.lineTo(cx + 0.38 * scale, outerTop + gateH * 0.25);
+  ctx.lineTo(cx, outerTop + gateH * 0.64);
+  ctx.lineTo(cx - 0.38 * scale, outerTop + gateH * 0.25);
   ctx.closePath();
   ctx.fill();
 
-  // 8 Ornate Perimeter Corner & Mid-Wall Tower Pedestals
+  // 7 Ornate Perimeter Corner & Mid-Wall Tower Pedestals with Brazier Cage Ribs
   const towerCoords: Array<[number, number, boolean]> = [
     [-9.75, -9.75, true],
     [9.75, -9.75, true],
@@ -295,7 +433,7 @@ function buildStaticArenaBackdrop(
   for (const [tx, tz, isCorner] of towerCoords) {
     const px = toX(tx);
     const py = toY(tz);
-    const tr = (isCorner ? 0.72 : 0.56) * scale;
+    const tr = (isCorner ? 0.74 : 0.58) * scale;
     ctx.fillStyle = accentColor;
     ctx.strokeStyle = trimColor;
     ctx.lineWidth = 2;
@@ -308,6 +446,16 @@ function buildStaticArenaBackdrop(
     ctx.beginPath();
     ctx.arc(px, py, tr * 0.72, 0, Math.PI * 2);
     ctx.fill();
+
+    // Metallic brazier cage cross-ribs
+    ctx.strokeStyle = trimColor;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(px - tr * 0.55, py - tr * 0.55);
+    ctx.lineTo(px + tr * 0.55, py + tr * 0.55);
+    ctx.moveTo(px + tr * 0.55, py - tr * 0.55);
+    ctx.lineTo(px - tr * 0.55, py + tr * 0.55);
+    ctx.stroke();
   }
 
   return off;
@@ -864,7 +1012,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           }
         }
 
-        // 3. Floor Traps (Mossy Water Basin, Forged Iron Spike Plate, Volcanic Lava Crater)
+        // 3. Biome-Matched Floor Traps (Water Basin, Forged Spike Plate, Volcanic / Sun-Temple Lava Crater)
         sim.traps.forEach((trap, trapIdx) => {
           const tx = toX(trap.x);
           const ty = toY(trap.z);
@@ -874,12 +1022,24 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.save();
             ctx.translate(tx, ty);
 
-            // Deep sapphire-to-turquoise radial basin
+            // Biome-tuned depth-graded basin
             const wg = ctx.createRadialGradient(0, 0, tr * 0.08, 0, 0, tr * 0.98);
-            wg.addColorStop(0, 'rgba(6, 72, 106, 0.92)');
-            wg.addColorStop(0.48, 'rgba(14, 116, 144, 0.86)');
-            wg.addColorStop(0.82, 'rgba(24, 146, 154, 0.72)');
-            wg.addColorStop(1, 'rgba(14, 116, 144, 0)');
+            if (biome === 'light') {
+              wg.addColorStop(0, 'rgba(14, 134, 168, 0.88)');
+              wg.addColorStop(0.5, 'rgba(32, 166, 188, 0.82)');
+              wg.addColorStop(0.84, 'rgba(72, 198, 198, 0.68)');
+              wg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+            } else if (biome === 'mid') {
+              wg.addColorStop(0, 'rgba(8, 84, 112, 0.92)');
+              wg.addColorStop(0.48, 'rgba(16, 118, 140, 0.86)');
+              wg.addColorStop(0.82, 'rgba(28, 148, 148, 0.72)');
+              wg.addColorStop(1, 'rgba(14, 116, 144, 0)');
+            } else {
+              wg.addColorStop(0, 'rgba(14, 48, 88, 0.94)');
+              wg.addColorStop(0.48, 'rgba(22, 78, 116, 0.88)');
+              wg.addColorStop(0.82, 'rgba(26, 112, 132, 0.74)');
+              wg.addColorStop(1, 'rgba(14, 72, 102, 0)');
+            }
             ctx.fillStyle = wg;
             ctx.beginPath();
             ctx.arc(0, 0, tr * 0.98, 0, Math.PI * 2);
@@ -888,7 +1048,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             // Slowly counter-drifting underwater caustic arcs
             ctx.save();
             ctx.rotate(-tSec * 0.22 * (trapIdx % 2 === 0 ? 1 : -1) + trapIdx);
-            ctx.strokeStyle = 'rgba(165, 243, 252, 0.34)';
+            ctx.strokeStyle =
+              biome === 'light' ? 'rgba(224, 250, 255, 0.45)' : 'rgba(165, 243, 252, 0.34)';
             ctx.lineWidth = Math.max(1.1, scale * 0.045);
             for (let c = 0; c < 5; c++) {
               const ca = (c / 5) * Math.PI * 2;
@@ -910,7 +1071,22 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.arc(0, 0, Math.max(3, (ripple + tr * 0.36) % (tr * 0.72)), 0, Math.PI * 2);
             ctx.stroke();
 
-            // 10 Rounded mossy river stones framing the bank
+            // 10 Biome-matched rounded mossy bank stones
+            const stoneA = biome === 'light' ? '#d9ceb8' : biome === 'mid' ? '#475569' : '#322a3d';
+            const stoneB = biome === 'light' ? '#c7baa0' : biome === 'mid' ? '#5b6b7a' : '#251e30';
+            const stoneStroke = biome === 'light' ? '#8c7a5b' : '#1e293b';
+            const mossA =
+              biome === 'light'
+                ? 'rgba(61, 153, 96, 0.86)'
+                : biome === 'mid'
+                ? 'rgba(47, 128, 76, 0.88)'
+                : 'rgba(31, 89, 70, 0.88)';
+            const mossB =
+              biome === 'light'
+                ? 'rgba(78, 168, 109, 0.84)'
+                : biome === 'mid'
+                ? 'rgba(66, 150, 88, 0.84)'
+                : 'rgba(41, 109, 86, 0.84)';
             const baseRot = trapIdx * 1.45;
             for (let i = 0; i < 10; i++) {
               const a = baseRot + (i / 10) * Math.PI * 2;
@@ -922,17 +1098,16 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.save();
               ctx.translate(rx, ry);
               ctx.rotate(a + 0.5);
-              ctx.fillStyle = i % 2 === 0 ? '#475569' : '#5b6b7a';
-              ctx.strokeStyle = '#1e293b';
+              ctx.fillStyle = i % 2 === 0 ? stoneA : stoneB;
+              ctx.strokeStyle = stoneStroke;
               ctx.lineWidth = Math.max(1, scale * 0.035);
               ctx.beginPath();
               ctx.ellipse(0, 0, stoneR * 1.18, stoneR * 0.84, 0, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
 
-              // Soft moss cushion on alternating stones
               if (i % 2 === 0) {
-                ctx.fillStyle = i % 4 === 0 ? 'rgba(47, 128, 76, 0.88)' : 'rgba(66, 150, 88, 0.84)';
+                ctx.fillStyle = i % 4 === 0 ? mossA : mossB;
                 ctx.beginPath();
                 ctx.ellipse(-stoneR * 0.15, -stoneR * 0.1, stoneR * 0.62, stoneR * 0.45, 0.3, 0, Math.PI * 2);
                 ctx.fill();
@@ -940,7 +1115,12 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.restore();
             }
 
-            // 2 Notched floating lily pads + delicate blossom on the first pad
+            // 2 Notched floating lily pads + biome-matched blossom on the first pad
+            const padA = biome === 'light' ? '#349658' : biome === 'mid' ? '#2e854b' : '#21634c';
+            const padB = biome === 'light' ? '#2c824c' : biome === 'mid' ? '#256f40' : '#1a4f3d';
+            const flowerPetal =
+              biome === 'light' ? '#fffbeb' : biome === 'mid' ? '#fbcfe8' : '#e9d5ff';
+            const flowerCore = biome === 'dark' ? '#d8b4fe' : '#fde047';
             const pads: Array<[number, number, number, number, boolean]> = [
               [Math.cos(baseRot + 0.5) * tr * 0.52, Math.sin(baseRot + 0.5) * tr * 0.52, tr * 0.16, baseRot + 0.9, true],
               [Math.cos(baseRot + 3.4) * tr * 0.56, Math.sin(baseRot + 3.4) * tr * 0.56, tr * 0.135, baseRot + 2.4, false],
@@ -949,7 +1129,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.save();
               ctx.translate(px, py);
               ctx.rotate(prot);
-              ctx.fillStyle = hasFlower ? '#2e854b' : '#256f40';
+              ctx.fillStyle = hasFlower ? padA : padB;
               ctx.strokeStyle = '#14532d';
               ctx.lineWidth = Math.max(0.9, scale * 0.03);
               ctx.beginPath();
@@ -959,7 +1139,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.fill();
               ctx.stroke();
               if (hasFlower) {
-                ctx.fillStyle = '#fbcfe8';
+                ctx.fillStyle = flowerPetal;
                 for (let p = 0; p < 5; p++) {
                   const pa = (p / 5) * Math.PI * 2;
                   ctx.beginPath();
@@ -974,7 +1154,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
                   );
                   ctx.fill();
                 }
-                ctx.fillStyle = '#fde047';
+                ctx.fillStyle = flowerCore;
                 ctx.beginPath();
                 ctx.arc(0, 0, pr * 0.16, 0, Math.PI * 2);
                 ctx.fill();
@@ -999,21 +1179,29 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.closePath();
             };
 
-            // Outer beveled forged iron frame
-            ctx.fillStyle = '#334155';
-            ctx.strokeStyle = '#0f172a';
+            const plateOuter = biome === 'light' ? '#d8cfc0' : biome === 'mid' ? '#525d6b' : '#2a2236';
+            const plateBorder = biome === 'light' ? '#9a7e4a' : '#0f172a';
+            const plateInner = biome === 'light' ? '#bfb49f' : biome === 'mid' ? '#3e4754' : '#1d1726';
+            const plateBar = biome === 'light' ? '#e5dfd0' : biome === 'mid' ? '#64748b' : '#3d324d';
+            const rivetCol = biome === 'light' ? '#e5b246' : biome === 'mid' ? '#c98c32' : '#c26d2d';
+            const holeCol = biome === 'light' ? '#544230' : biome === 'mid' ? '#141b26' : '#090d14';
+            const bezelCol = biome === 'light' ? '#d49a2a' : biome === 'mid' ? '#b47828' : '#a85a24';
+
+            // Outer beveled biome-matched octagonal frame
+            ctx.fillStyle = plateOuter;
+            ctx.strokeStyle = plateBorder;
             ctx.lineWidth = Math.max(1.5, scale * 0.055);
             drawOctagon(tr * 0.98);
             ctx.fill();
             ctx.stroke();
 
-            // Inner recessed iron deck
-            ctx.fillStyle = '#1e293b';
+            // Inner recessed plate deck
+            ctx.fillStyle = plateInner;
             drawOctagon(tr * 0.82);
             ctx.fill();
 
-            // Iron grate crossbars
-            ctx.strokeStyle = '#475569';
+            // Grate crossbars
+            ctx.strokeStyle = plateBar;
             ctx.lineWidth = Math.max(1.4, scale * 0.055);
             const barSpan = tr * 0.78;
             ctx.beginPath();
@@ -1033,24 +1221,28 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
                 ? 0.55 + Math.sin(tSec * 24) * 0.4
                 : trap.state === 'active'
                 ? 0.92
+                : biome === 'light'
+                ? 0.52
                 : 0.35;
             ctx.strokeStyle =
               trap.state === 'telegraph'
                 ? `rgba(251, 191, 36, ${warnAlpha})`
                 : trap.state === 'active'
                 ? `rgba(239, 68, 68, ${warnAlpha})`
+                : biome === 'light'
+                ? `rgba(217, 155, 56, ${warnAlpha})`
                 : `rgba(180, 120, 40, ${warnAlpha})`;
             ctx.lineWidth = Math.max(2, scale * 0.075);
             drawOctagon(tr * 0.89);
             ctx.stroke();
 
-            // 8 Polished brass/bronze rivets on the octagonal rim
+            // 8 Polished gold/bronze rivets on the octagonal rim
             for (let i = 0; i < 8; i++) {
               const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
               const rx = Math.cos(a) * tr * 0.86;
               const ry = Math.sin(a) * tr * 0.86;
-              ctx.fillStyle = '#d99b38';
-              ctx.strokeStyle = '#451a03';
+              ctx.fillStyle = rivetCol;
+              ctx.strokeStyle = biome === 'light' ? '#785216' : '#451a03';
               ctx.lineWidth = Math.max(0.8, scale * 0.025);
               ctx.beginPath();
               ctx.arc(rx, ry, Math.max(1.8, tr * 0.052), 0, Math.PI * 2);
@@ -1058,7 +1250,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.stroke();
             }
 
-            // 9 Recessed bronze-bezel ports + 9 forged square-blade steel spikes
+            // 9 Recessed bezel ports + 9 forged square-blade spikes
             const spikeCoords: Array<[number, number, boolean]> = [
               [0, 0, true],
               [-0.37, -0.37, false],
@@ -1080,33 +1272,34 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               const sy = oz * tr;
               const holeR = tr * (isCenter ? 0.115 : 0.09);
 
-              // Dark recessed hole + bronze bezel
-              ctx.fillStyle = '#090d14';
-              ctx.strokeStyle = '#b47828';
+              ctx.fillStyle = holeCol;
+              ctx.strokeStyle = bezelCol;
               ctx.lineWidth = Math.max(1.1, scale * 0.036);
               ctx.beginPath();
               ctx.arc(sx, sy, holeR, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
 
-              // Faceted diamond steel blade emerging from socket
               if (trap.state === 'active' || trap.state === 'telegraph') {
                 const bladeR =
                   holeR * (trap.state === 'active' ? 1.55 : 0.78);
                 const bx = sx + rattleX;
                 const by = sy + rattleY;
 
-                // Ground drop shadow for 3D depth when extended
                 if (trap.state === 'active') {
-                  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+                  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
                   ctx.beginPath();
                   ctx.ellipse(bx + bladeR * 0.25, by + bladeR * 0.25, bladeR * 0.85, bladeR * 0.55, 0.4, 0, Math.PI * 2);
                   ctx.fill();
                 }
 
-                // 4-point forged blade silhouette
-                ctx.fillStyle = trap.state === 'active' ? '#cbd5e1' : '#94a3b8';
-                ctx.strokeStyle = '#334155';
+                ctx.fillStyle =
+                  trap.state === 'active'
+                    ? biome === 'light'
+                      ? '#f3ecd8'
+                      : '#cbd5e1'
+                    : '#94a3b8';
+                ctx.strokeStyle = biome === 'light' ? '#785a28' : '#334155';
                 ctx.lineWidth = Math.max(0.9, scale * 0.028);
                 ctx.beginPath();
                 ctx.moveTo(bx, by - bladeR);
@@ -1117,7 +1310,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
                 ctx.fill();
                 ctx.stroke();
 
-                // Bright honed steel apex glint
                 ctx.fillStyle = '#ffffff';
                 ctx.beginPath();
                 ctx.arc(bx, by, Math.max(1.4, bladeR * 0.26), 0, Math.PI * 2);
@@ -1131,13 +1323,22 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.translate(tx, ty);
             const craterRot = trapIdx * 1.15;
 
-            // Scorched dark outer crater bed
-            ctx.fillStyle = '#180d0b';
+            const craterBed =
+              biome === 'light' ? '#9a7846' : biome === 'mid' ? '#333b46' : '#180d0b';
+            const rockA =
+              biome === 'light' ? '#d6c7ae' : biome === 'mid' ? '#58606c' : '#2b1b18';
+            const rockB =
+              biome === 'light' ? '#c2ae8d' : biome === 'mid' ? '#49515c' : '#3a241f';
+            const rockEdge =
+              biome === 'light' ? '#8c7248' : biome === 'mid' ? '#252c36' : '#140a08';
+
+            // Biome-matched outer crater bed
+            ctx.fillStyle = craterBed;
             ctx.beginPath();
             ctx.arc(0, 0, tr * 1.04, 0, Math.PI * 2);
             ctx.fill();
 
-            // 10 Jagged sculpted basalt rock segments forming the crater rim
+            // 10 Sculpted crater rock segments forming the rim
             for (let i = 0; i < 10; i++) {
               const a = craterRot + (i / 10) * Math.PI * 2;
               const dist = tr * (0.88 + (i % 3) * 0.04);
@@ -1145,8 +1346,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.save();
               ctx.translate(Math.cos(a) * dist, Math.sin(a) * dist);
               ctx.rotate(a + 0.4);
-              ctx.fillStyle = i % 2 === 0 ? '#2b1b18' : '#3a241f';
-              ctx.strokeStyle = '#140a08';
+              ctx.fillStyle = i % 2 === 0 ? rockA : rockB;
+              ctx.strokeStyle = rockEdge;
               ctx.lineWidth = Math.max(1, scale * 0.035);
               ctx.beginPath();
               for (let v = 0; v < 5; v++) {
@@ -1161,12 +1362,14 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.restore();
             }
 
-            // 6 Glowing radial magma cracks slicing through the basalt rim
+            // 6 Glowing radial magma cracks slicing through the rim
             ctx.strokeStyle =
               trap.state === 'active'
                 ? '#fef08a'
                 : trap.state === 'telegraph'
-                ? '#fb923c'
+                ? '#fbbf24'
+                : biome === 'light'
+                ? '#f59e0b'
                 : '#ea580c';
             ctx.lineWidth = Math.max(1.6, scale * 0.06);
             for (let i = 0; i < 6; i++) {
@@ -1188,7 +1391,11 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               const alpha = 0.68 + Math.sin(tSec * 22) * 0.28;
               coreGrad.addColorStop(0, `rgba(254, 240, 138, ${alpha})`);
               coreGrad.addColorStop(0.55, `rgba(249, 115, 22, ${alpha * 0.92})`);
-              coreGrad.addColorStop(1, 'rgba(127, 29, 29, 0.4)');
+              coreGrad.addColorStop(1, 'rgba(164, 72, 28, 0.4)');
+            } else if (biome === 'light') {
+              coreGrad.addColorStop(0, '#fbbf24');
+              coreGrad.addColorStop(0.55, '#ea580c');
+              coreGrad.addColorStop(1, '#9a4a1c');
             } else {
               coreGrad.addColorStop(0, '#ea580c');
               coreGrad.addColorStop(0.5, '#9a240e');
@@ -1199,10 +1406,15 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.arc(0, 0, tr * 0.78, 0, Math.PI * 2);
             ctx.fill();
 
-            // Cooled floating dark basalt crust spots & boiling magma bubbles
+            // Floating biome-matched cooled crust spots & boiling magma bubbles
             ctx.save();
             ctx.rotate(tSec * (trap.state === 'active' ? 0.65 : 0.16) * (trapIdx % 2 === 0 ? 1 : -1));
-            ctx.fillStyle = 'rgba(34, 15, 12, 0.7)';
+            ctx.fillStyle =
+              biome === 'light'
+                ? 'rgba(138, 98, 56, 0.65)'
+                : biome === 'mid'
+                ? 'rgba(64, 46, 42, 0.72)'
+                : 'rgba(34, 15, 12, 0.7)';
             for (let b = 0; b < 4; b++) {
               const ba = (b / 4) * Math.PI * 2 + 0.4;
               ctx.beginPath();
@@ -1217,9 +1429,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               );
               ctx.fill();
             }
-            // Glowing magma blisters
             ctx.fillStyle =
-              trap.state === 'idle' ? 'rgba(251, 146, 60, 0.72)' : 'rgba(254, 249, 195, 0.9)';
+              trap.state === 'idle' ? 'rgba(254, 215, 102, 0.75)' : 'rgba(254, 249, 195, 0.92)';
             for (let b = 0; b < 3; b++) {
               const ba = (b / 3) * Math.PI * 2;
               const br = tr * (0.08 + 0.03 * Math.sin(tSec * 6 + b * 2));
@@ -1229,7 +1440,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             }
             ctx.restore();
 
-            // Telegraph pulsing heat ring
             if (trap.state === 'telegraph') {
               const pulse = 0.48 + Math.sin(tSec * 22) * 0.42;
               ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
@@ -1239,7 +1449,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.stroke();
             }
 
-            // Active multi-layered swirling flame corona + magma droplets
             if (trap.state === 'active') {
               ctx.save();
               ctx.rotate(tSec * 4.2);
@@ -1255,7 +1464,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.closePath();
               ctx.fill();
 
-              // White-hot inner flame star
               ctx.fillStyle = 'rgba(254, 249, 195, 0.88)';
               ctx.beginPath();
               for (let k = 0; k < 8; k++) {
@@ -1267,7 +1475,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               ctx.closePath();
               ctx.fill();
 
-              // 4 Flying glowing magma droplets
               ctx.fillStyle = '#fef08a';
               for (let d = 0; d < 4; d++) {
                 const da = (d / 4) * Math.PI * 2 + 0.5;
@@ -1347,7 +1554,16 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.fill();
             ctx.stroke();
 
-            // Glowing central rune diamond crown
+            // 3 Glowing rune inlay spokes + central rune diamond crown (3D rune-obelisk parity)
+            ctx.strokeStyle = runeColor;
+            ctx.lineWidth = Math.max(1.3, scale * 0.045);
+            for (let r = 0; r < 3; r++) {
+              const ra = (r / 3) * Math.PI * 2 + Math.PI / 6;
+              ctx.beginPath();
+              ctx.moveTo(bx + Math.cos(ra) * br * 0.26, by + Math.sin(ra) * br * 0.26);
+              ctx.lineTo(bx + Math.cos(ra) * br * 0.82, by + Math.sin(ra) * br * 0.82);
+              ctx.stroke();
+            }
             ctx.fillStyle = runeColor;
             ctx.beginPath();
             ctx.moveTo(bx, by - br * 0.34);
@@ -1372,8 +1588,9 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.translate(kx, ky);
           ctx.rotate((c.x * 1.3 + c.z * 0.9) % (Math.PI * 2));
 
-          // Sculpted stone pedestal & cyan rune collar beneath crystal
-          ctx.fillStyle = '#1e293b';
+          // Biome-matched sculpted stone pedestal & cyan rune collar beneath crystal
+          ctx.fillStyle =
+            biome === 'light' ? '#d8cfc0' : biome === 'mid' ? '#334155' : '#1e1628';
           ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
           ctx.lineWidth = Math.max(1.3, scale * 0.045);
           ctx.beginPath();
