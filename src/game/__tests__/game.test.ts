@@ -24,6 +24,7 @@ import {
   PiecePrototype,
 } from '../../components/three/pieceGeometryCache';
 import {
+  disposeArenaCache,
   getArenaBiomeMeshes,
   getBoardFrameMeshes,
   getProjectilePrototype,
@@ -2624,5 +2625,38 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
       targetCoord: { col: 3, row: 3 },
     });
     expect(useArchonStore.getState().spellsUsed.light.teleport).toBe(false);
+  });
+
+  it('builds merged high-detail 3D arena trap resources and cleanly rebuilds after disposeArenaCache', () => {
+    const first = getTrapSharedResources();
+    expect(getTrapSharedResources()).toBe(first);
+
+    // Sculpted lava crater, forged 9-spike plate, mossy water basin & crystal base are merged into low draw calls
+    expect(first.lavaCraterMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(first.lavaCraterMeshes.length).toBeLessThanOrEqual(4);
+    expect(first.spikeBaseMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(first.spikeBaseMeshes.length).toBeLessThanOrEqual(4);
+    expect(first.waterRimMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(first.waterRimMeshes.length).toBeLessThanOrEqual(6);
+    expect(first.crystalBaseMeshes.length).toBeGreaterThanOrEqual(2);
+    expect(first.crystalBaseMeshes.length).toBeLessThanOrEqual(4);
+
+    // Verify all sculpted single-draw merged geometries have valid non-empty vertex data
+    expect(first.lavaPlumeOuter.getAttribute('position').count).toBeGreaterThan(60);
+    expect(first.lavaPlumeInner.getAttribute('position').count).toBeGreaterThan(40);
+    expect(first.spikeCluster.getAttribute('position').count).toBeGreaterThan(180);
+    expect(first.crystalCluster.getAttribute('position').count).toBeGreaterThan(100);
+    expect(first.socketRingInner.getAttribute('position').count).toBeGreaterThan(0);
+    expect(first.lavaWarnRing.getAttribute('position').count).toBeGreaterThan(0);
+    expect(first.spikeWarnRing.getAttribute('position').count).toBeGreaterThan(0);
+    expect(first.waterOverlayDisc.getAttribute('position').count).toBeGreaterThan(0);
+
+    // Clean disposal & rebuild produces a fresh valid instance without throwing
+    disposeArenaCache();
+    const rebuilt = getTrapSharedResources();
+    expect(rebuilt).not.toBe(first);
+    expect(rebuilt.lavaCraterMeshes.length).toBe(first.lavaCraterMeshes.length);
+    expect(rebuilt.spikeBaseMeshes.length).toBe(first.spikeBaseMeshes.length);
+    expect(rebuilt.waterRimMeshes.length).toBe(first.waterRimMeshes.length);
   });
 });

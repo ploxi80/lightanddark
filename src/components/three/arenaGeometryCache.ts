@@ -12,20 +12,27 @@ let cachedBoardFrame: MergedMeshEntry[] | null = null;
 const cachedArenaBiomes = new Map<'light' | 'mid' | 'dark', MergedMeshEntry[]>();
 const cachedProjectiles = new Map<ProjectileVisualKind, MergedMeshEntry[]>();
 
-interface TrapSharedGeos {
+export interface TrapSharedGeos {
   socketRing: THREE.RingGeometry;
+  socketRingInner: THREE.RingGeometry;
   monolithColumn: THREE.CylinderGeometry;
   monolithCrown: THREE.OctahedronGeometry;
-  lavaRim: THREE.RingGeometry;
+  lavaCraterMeshes: MergedMeshEntry[];
   lavaCore: THREE.CircleGeometry;
-  lavaPlume: THREE.ConeGeometry;
-  spikeGrate: THREE.CircleGeometry;
+  lavaWarnRing: THREE.RingGeometry;
+  lavaPlumeOuter: THREE.BufferGeometry;
+  lavaPlumeOuterMat: THREE.MeshStandardMaterial;
+  lavaPlumeInner: THREE.BufferGeometry;
+  lavaPlumeInnerMat: THREE.MeshStandardMaterial;
+  spikeBaseMeshes: MergedMeshEntry[];
+  spikeWarnRing: THREE.RingGeometry;
   spikeCluster: THREE.BufferGeometry;
   spikeMat: THREE.MeshStandardMaterial;
+  waterRimMeshes: MergedMeshEntry[];
   waterDisc: THREE.CircleGeometry;
+  waterOverlayDisc: THREE.CircleGeometry;
+  crystalBaseMeshes: MergedMeshEntry[];
   crystalCluster: THREE.BufferGeometry;
-  lavaRimMat: THREE.MeshStandardMaterial;
-  lavaPlumeMat: THREE.MeshStandardMaterial;
 }
 
 let cachedTrapGeos: TrapSharedGeos | null = null;
@@ -572,34 +579,474 @@ export function getArenaBiomeMeshes(biome: 'light' | 'mid' | 'dark'): MergedMesh
 }
 
 /**
- * Shared geometries & materials for Phasing Barriers, Lava, Spikes, Water & Destructible Crystals.
- * Merges 5 spikes -> 1 geometry and 3 crystal shards -> 1 geometry!
+ * Shared geometries & materials for Phasing Barriers, Lava Craters, Forged Spike Plates,
+ * Mossy River-Stone Water Pools & Destructible Crystal Clusters.
+ * All intricate trap accents are pre-baked & merged into minimal draw calls via mergePartSpecs!
  */
 export function getTrapSharedResources(): TrapSharedGeos {
   if (cachedTrapGeos) return cachedTrapGeos;
 
-  const spikeParts: PartSpec[] = [
-    [0, 0],
-    [-0.48, -0.42],
-    [0.48, -0.42],
-    [-0.48, 0.42],
-    [0.48, 0.42],
-  ].map(([sx, sz]) => ({
-    geometry: new THREE.ConeGeometry(0.13, 0.92, 6),
-    disposeSource: true,
-    position: [sx, 0, sz],
-    color: '#e2e8f0',
-    metalness: 0.92,
-    roughness: 0.18,
-    castShadow: true,
-  }));
+  // --- 1. Sculpted Volcanic Lava Crater (10 basalt boulders + beveled scorched collar + 6 glowing radial magma fissures) ---
+  const lavaCraterParts: PartSpec[] = [
+    {
+      geometry: new THREE.CylinderGeometry(1.18, 1.32, 0.08, 16),
+      disposeSource: true,
+      position: [0, 0.025, 0],
+      color: '#1b100e',
+      roughness: 0.94,
+      metalness: 0.08,
+      bumpKind: 'rock',
+      bumpScale: 0.04,
+      receiveShadow: true,
+    },
+    {
+      geometry: new THREE.TorusGeometry(1.06, 0.085, 7, 20),
+      disposeSource: true,
+      position: [0, 0.06, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      color: '#281715',
+      roughness: 0.94,
+      metalness: 0.08,
+      bumpKind: 'rock',
+      bumpScale: 0.04,
+      castShadow: true,
+      receiveShadow: true,
+    },
+  ];
+  const basaltPalette = ['#261816', '#33201c', '#1c1210', '#2d1c19'];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + (i % 2 === 0 ? 0.08 : -0.06);
+    const r = 1.07 + (i % 3) * 0.05;
+    const size = 0.23 + (i % 3) * 0.045;
+    lavaCraterParts.push({
+      geometry: getSculptedRockGeo(311 + i * 13, size, 1),
+      position: [Math.cos(a) * r, 0.09 + (i % 2) * 0.035, Math.sin(a) * r],
+      rotation: [(i % 3) * 0.25, a + 0.5, ((i + 1) % 3) * 0.18],
+      scale: [1.18, 0.58 + (i % 3) * 0.12, 0.92],
+      color: basaltPalette[i % basaltPalette.length],
+      roughness: 0.94,
+      metalness: 0.08,
+      bumpKind: 'rock',
+      bumpScale: 0.04,
+      castShadow: true,
+      receiveShadow: true,
+    });
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.26;
+    lavaCraterParts.push({
+      geometry: new THREE.BoxGeometry(0.065, 0.032, 0.52),
+      disposeSource: true,
+      position: [Math.cos(a) * 1.03, 0.056, Math.sin(a) * 1.03],
+      rotation: [0, -a + Math.PI / 2, 0],
+      color: '#ff9d2e',
+      emissive: '#ff4500',
+      emissiveIntensity: 2.0,
+      toneMapped: false,
+    });
+  }
+  const lavaCraterMeshes = mergePartSpecs(lavaCraterParts);
+
+  // Layered multi-tongue lava geyser (outer tongues + 4 flying magma droplets -> 1 geometry)
+  const lavaPlumeOuterParts: PartSpec[] = [
+    {
+      geometry: new THREE.ConeGeometry(0.76, 1.95, 10, 1, true),
+      disposeSource: true,
+      position: [0, 0.98, 0],
+      color: '#ff5e00',
+      emissive: '#ff4500',
+      emissiveIntensity: 2.4,
+      transparent: true,
+      opacity: 0.84,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    },
+    ...[0, 1, 2, 3].map((i): PartSpec => {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      return {
+        geometry: new THREE.ConeGeometry(0.28, 1.38, 7),
+        disposeSource: true,
+        position: [Math.cos(a) * 0.34, 0.72, Math.sin(a) * 0.34],
+        rotation: [Math.sin(a) * 0.24, a, -Math.cos(a) * 0.24],
+        color: i % 2 === 0 ? '#fb923c' : '#ff6b1a',
+        emissive: '#ff4500',
+        emissiveIntensity: 2.4,
+        transparent: true,
+        opacity: 0.84,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      };
+    }),
+    ...[0, 1, 2, 3].map((i): PartSpec => {
+      const a = (i / 4) * Math.PI * 2 + 0.95;
+      const dist = 0.44 + (i % 2) * 0.14;
+      return {
+        geometry: new THREE.OctahedronGeometry(0.115, 0),
+        disposeSource: true,
+        position: [Math.cos(a) * dist, 1.38 + (i % 3) * 0.22, Math.sin(a) * dist],
+        rotation: [i * 0.7, i * 1.1, 0.4],
+        color: '#fef08a',
+        emissive: '#ff4500',
+        emissiveIntensity: 2.4,
+        transparent: true,
+        opacity: 0.84,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      };
+    }),
+  ];
+  const mergedLavaOuter = mergePartSpecs(lavaPlumeOuterParts)[0];
+  const lavaPlumeOuterMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    vertexColors: true,
+    emissive: '#ff4d00',
+    emissiveIntensity: 2.4,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+
+  // White-hot inner geyser core + boiling cauldron dome
+  const lavaPlumeInnerParts: PartSpec[] = [
+    {
+      geometry: new THREE.ConeGeometry(0.38, 1.62, 8),
+      disposeSource: true,
+      position: [0, 0.82, 0],
+      color: '#fef9c3',
+      emissive: '#facc15',
+      emissiveIntensity: 3.1,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    },
+    {
+      geometry: new THREE.SphereGeometry(0.48, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      disposeSource: true,
+      position: [0, 0.04, 0],
+      color: '#fef08a',
+      emissive: '#facc15',
+      emissiveIntensity: 3.1,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    },
+  ];
+  const mergedLavaInner = mergePartSpecs(lavaPlumeInnerParts)[0];
+  const lavaPlumeInnerMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    vertexColors: true,
+    emissive: '#facc15',
+    emissiveIntensity: 3.0,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  // --- 2. Forged Iron & Brass Spike Plate (beveled octagon, 8 brass rivets, grate crossbars, 9 recessed sockets & 9 forged blades) ---
+  const spikePositions: Array<[number, number, boolean]> = [
+    [0, 0, true],
+    [-0.42, -0.42, false],
+    [0.42, -0.42, false],
+    [-0.42, 0.42, false],
+    [0.42, 0.42, false],
+    [0, -0.74, false],
+    [0, 0.74, false],
+    [-0.74, 0, false],
+    [0.74, 0, false],
+  ];
+
+  const spikeBaseParts: PartSpec[] = [
+    // Beveled forged-iron octagonal main frame
+    {
+      geometry: new THREE.CylinderGeometry(1.07, 1.16, 0.075, 8),
+      disposeSource: true,
+      position: [0, 0.032, 0],
+      rotation: [0, Math.PI / 8, 0],
+      color: '#334155',
+      metalness: 0.84,
+      roughness: 0.34,
+      bumpKind: 'armor',
+      bumpScale: 0.025,
+      receiveShadow: true,
+    },
+    // Recessed darker iron inner plate
+    {
+      geometry: new THREE.CylinderGeometry(0.92, 0.95, 0.026, 8),
+      disposeSource: true,
+      position: [0, 0.068, 0],
+      rotation: [0, Math.PI / 8, 0],
+      color: '#1e293b',
+      metalness: 0.84,
+      roughness: 0.34,
+      bumpKind: 'armor',
+      bumpScale: 0.025,
+      receiveShadow: true,
+    },
+    // Crossed iron grate ribs
+    ...[0, Math.PI / 2, Math.PI / 4, -Math.PI / 4].map(
+      (rotY, i): PartSpec => ({
+        geometry: new THREE.BoxGeometry(i < 2 ? 1.82 : 1.72, 0.022, 0.052),
+        disposeSource: true,
+        position: [0, 0.078, 0],
+        rotation: [0, rotY, 0],
+        color: '#475569',
+        metalness: 0.84,
+        roughness: 0.34,
+        bumpKind: 'armor',
+        bumpScale: 0.025,
+        receiveShadow: true,
+      })
+    ),
+  ];
+
+  // 8 Antique bronze/brass rivets around octagonal rim
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    spikeBaseParts.push({
+      geometry: new THREE.CylinderGeometry(0.048, 0.066, 0.042, 8),
+      disposeSource: true,
+      position: [Math.cos(a) * 0.98, 0.082, Math.sin(a) * 0.98],
+      color: '#d99b38',
+      metalness: 0.9,
+      roughness: 0.24,
+      castShadow: true,
+      receiveShadow: true,
+    });
+  }
+
+  // 9 Dark recessed spike ports with raised bronze bezels
+  for (const [sx, sz, isCenter] of spikePositions) {
+    const holeR = isCenter ? 0.135 : 0.105;
+    spikeBaseParts.push(
+      {
+        geometry: new THREE.CylinderGeometry(holeR, holeR, 0.016, 8),
+        disposeSource: true,
+        position: [sx, 0.078, sz],
+        color: '#090d14',
+        metalness: 0.12,
+        roughness: 0.95,
+      },
+      {
+        geometry: new THREE.TorusGeometry(holeR + 0.018, 0.022, 6, 10),
+        disposeSource: true,
+        position: [sx, 0.084, sz],
+        rotation: [Math.PI / 2, 0, 0],
+        color: '#b47828',
+        metalness: 0.9,
+        roughness: 0.24,
+        castShadow: true,
+        receiveShadow: true,
+      }
+    );
+  }
+  const spikeBaseMeshes = mergePartSpecs(spikeBaseParts);
+
+  // 9 Forged square-blade steel spikes (base collar + blade + honed bright tip) merged into 1 single draw call!
+  const spikeParts: PartSpec[] = [];
+  for (const [sx, sz, isCenter] of spikePositions) {
+    const h = isCenter ? 1.06 : 0.88;
+    const baseR = isCenter ? 0.122 : 0.098;
+    spikeParts.push(
+      {
+        geometry: new THREE.CylinderGeometry(baseR * 0.86, baseR * 1.04, 0.15, 6),
+        disposeSource: true,
+        position: [sx, -h * 0.42, sz],
+        color: '#64748b',
+        metalness: 0.92,
+        roughness: 0.18,
+        castShadow: true,
+      },
+      {
+        geometry: new THREE.ConeGeometry(baseR, h, 4),
+        disposeSource: true,
+        position: [sx, 0, sz],
+        rotation: [0, Math.PI / 4, 0],
+        color: '#cbd5e1',
+        metalness: 0.92,
+        roughness: 0.18,
+        castShadow: true,
+      },
+      {
+        geometry: new THREE.ConeGeometry(baseR * 0.48, h * 0.44, 4),
+        disposeSource: true,
+        position: [sx, h * 0.3, sz],
+        rotation: [0, Math.PI / 4, 0],
+        color: '#f8fafc',
+        metalness: 0.92,
+        roughness: 0.18,
+        castShadow: true,
+      }
+    );
+  }
   const mergedSpikes = mergePartSpecs(spikeParts)[0];
+
+  // --- 3. Mossy River-Stone Water / Mire Basin (12 rounded stones + moss cushions + 3 notched lily pads + blossom + 4 reeds) ---
+  const waterRimParts: PartSpec[] = [];
+  const riverStonePalette = ['#4b5a69', '#5a6875', '#3e4d5a', '#64748b'];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + (i % 2 === 0 ? 0.07 : -0.05);
+    const r = 1.46 + (i % 3) * 0.07;
+    const stoneSize = 0.23 + (i % 3) * 0.045;
+    waterRimParts.push({
+      geometry: getSculptedRockGeo(521 + i * 17, stoneSize, 1),
+      position: [Math.cos(a) * r, 0.055 + (i % 2) * 0.02, Math.sin(a) * r],
+      rotation: [0.1, a + 0.4, 0.08],
+      scale: [1.3, 0.42 + (i % 2) * 0.1, 0.95],
+      color: riverStonePalette[i % riverStonePalette.length],
+      roughness: 0.86,
+      metalness: 0.06,
+      bumpKind: 'rock',
+      bumpScale: 0.03,
+      castShadow: true,
+      receiveShadow: true,
+    });
+
+    // Organic moss cushions clinging to every second river stone
+    if (i % 2 === 0) {
+      waterRimParts.push({
+        geometry: new THREE.SphereGeometry(0.14 + (i % 3) * 0.025, 7, 5),
+        disposeSource: true,
+        position: [Math.cos(a) * (r - 0.08), 0.115, Math.sin(a) * (r - 0.08)],
+        scale: [1.25, 0.35, 1.0],
+        color: i % 4 === 0 ? '#2f7a4a' : '#3f8f54',
+        roughness: 0.92,
+        metalness: 0.02,
+        receiveShadow: true,
+      });
+    }
+  }
+
+  // 3 Floating notched lily pads on the water surface
+  const lilyPads: Array<{ x: number; z: number; r: number; rot: number; hasFlower: boolean }> = [
+    { x: 0.78, z: -0.62, r: 0.25, rot: 0.7, hasFlower: true },
+    { x: -0.92, z: 0.46, r: 0.22, rot: 2.5, hasFlower: false },
+    { x: 0.32, z: 1.02, r: 0.19, rot: 4.1, hasFlower: false },
+  ];
+  for (const pad of lilyPads) {
+    waterRimParts.push({
+      geometry: new THREE.CylinderGeometry(pad.r, pad.r, 0.016, 12, 1, false, 0.28, Math.PI * 1.84),
+      disposeSource: true,
+      position: [pad.x, 0.044, pad.z],
+      rotation: [0, pad.rot, 0],
+      color: pad.hasFlower ? '#2e854b' : '#256f40',
+      roughness: 0.68,
+      metalness: 0.04,
+      receiveShadow: true,
+    });
+    if (pad.hasFlower) {
+      for (let p = 0; p < 6; p++) {
+        const pa = (p / 6) * Math.PI * 2;
+        waterRimParts.push({
+          geometry: new THREE.ConeGeometry(0.04, 0.12, 4),
+          disposeSource: true,
+          position: [pad.x + Math.cos(pa) * 0.045, 0.08, pad.z + Math.sin(pa) * 0.045],
+          rotation: [Math.sin(pa) * 0.65, -pa, -Math.cos(pa) * 0.65],
+          color: '#fbcfe8',
+          roughness: 0.55,
+          metalness: 0.02,
+        });
+      }
+      waterRimParts.push({
+        geometry: new THREE.SphereGeometry(0.036, 7, 6),
+        disposeSource: true,
+        position: [pad.x, 0.095, pad.z],
+        color: '#fef08a',
+        emissive: '#facc15',
+        emissiveIntensity: 1.3,
+        toneMapped: false,
+      });
+    }
+  }
+
+  // 4 Slender marsh reed stalks & cattails clustered at two bank points
+  const reeds: Array<{ a: number; r: number; h: number; lean: number }> = [
+    { a: -2.42, r: 1.48, h: 0.72, lean: 0.14 },
+    { a: -2.26, r: 1.54, h: 0.58, lean: 0.2 },
+    { a: 0.58, r: 1.52, h: 0.68, lean: 0.16 },
+    { a: 0.74, r: 1.47, h: 0.52, lean: 0.12 },
+  ];
+  for (const reed of reeds) {
+    const rx = Math.cos(reed.a) * reed.r;
+    const rz = Math.sin(reed.a) * reed.r;
+    waterRimParts.push(
+      {
+        geometry: new THREE.CylinderGeometry(0.015, 0.024, reed.h, 5),
+        disposeSource: true,
+        position: [rx, reed.h * 0.5, rz],
+        rotation: [Math.sin(reed.a) * reed.lean, 0, -Math.cos(reed.a) * reed.lean],
+        color: '#3f6e3a',
+        roughness: 0.85,
+        metalness: 0.02,
+        castShadow: true,
+      },
+      {
+        geometry: new THREE.CapsuleGeometry(0.032, 0.12, 4, 6),
+        disposeSource: true,
+        position: [
+          rx + Math.cos(reed.a) * reed.lean * reed.h * 0.62,
+          reed.h * 0.86,
+          rz + Math.sin(reed.a) * reed.lean * reed.h * 0.62,
+        ],
+        rotation: [Math.sin(reed.a) * reed.lean, 0, -Math.cos(reed.a) * reed.lean],
+        color: '#5c3a21',
+        roughness: 0.92,
+        metalness: 0.02,
+        castShadow: true,
+      }
+    );
+  }
+  const waterRimMeshes = mergePartSpecs(waterRimParts);
+
+  // --- 4. Destructible Crystal Pedestal & 5-Shard Faceted Cluster ---
+  const crystalBaseParts: PartSpec[] = [
+    {
+      geometry: new THREE.CylinderGeometry(0.54, 0.66, 0.15, 7),
+      disposeSource: true,
+      position: [0, 0.075, 0],
+      color: '#1e293b',
+      roughness: 0.88,
+      metalness: 0.15,
+      bumpKind: 'rock',
+      bumpScale: 0.03,
+      castShadow: true,
+      receiveShadow: true,
+    },
+    ...[0, 1, 2, 3, 4].map((i): PartSpec => {
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      return {
+        geometry: getSculptedRockGeo(711 + i * 19, 0.19, 1),
+        position: [Math.cos(a) * 0.44, 0.11, Math.sin(a) * 0.44],
+        scale: [1.1, 0.72, 0.95],
+        color: i % 2 === 0 ? '#334155' : '#475569',
+        roughness: 0.88,
+        metalness: 0.15,
+        bumpKind: 'rock',
+        bumpScale: 0.03,
+        castShadow: true,
+        receiveShadow: true,
+      };
+    }),
+    {
+      geometry: new THREE.TorusGeometry(0.49, 0.028, 6, 14),
+      disposeSource: true,
+      position: [0, 0.145, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      color: '#7dd3fc',
+      emissive: '#38bdf8',
+      emissiveIntensity: 1.45,
+      toneMapped: false,
+    },
+  ];
+  const crystalBaseMeshes = mergePartSpecs(crystalBaseParts);
 
   const crystalParts: PartSpec[] = [
     {
-      geometry: new THREE.OctahedronGeometry(0.7, 0),
+      geometry: new THREE.CylinderGeometry(0.06, 0.34, 1.48, 6),
       disposeSource: true,
-      position: [0, 0.9, 0],
+      position: [0, 0.84, 0],
       color: '#7dd3fc',
       emissive: '#0ea5e9',
       emissiveIntensity: 0.7,
@@ -610,10 +1057,24 @@ export function getTrapSharedResources(): TrapSharedGeos {
       castShadow: true,
     },
     {
-      geometry: new THREE.ConeGeometry(0.22, 0.85, 5),
+      geometry: new THREE.OctahedronGeometry(0.48, 0),
       disposeSource: true,
-      position: [0.35, 0.42, 0.2],
-      rotation: [0.2, 0.4, -0.35],
+      position: [0, 1.06, 0],
+      scale: [0.85, 1.35, 0.85],
+      color: '#e0f2fe',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.7,
+      roughness: 0.16,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.88,
+      castShadow: true,
+    },
+    {
+      geometry: new THREE.ConeGeometry(0.22, 0.98, 5),
+      disposeSource: true,
+      position: [0.34, 0.54, 0.22],
+      rotation: [0.22, 0.4, -0.34],
       color: '#bae6fd',
       emissive: '#0ea5e9',
       emissiveIntensity: 0.7,
@@ -624,11 +1085,39 @@ export function getTrapSharedResources(): TrapSharedGeos {
       castShadow: true,
     },
     {
-      geometry: new THREE.ConeGeometry(0.18, 0.72, 5),
+      geometry: new THREE.ConeGeometry(0.2, 0.86, 5),
       disposeSource: true,
-      position: [-0.32, 0.36, -0.22],
-      rotation: [-0.25, -0.2, 0.4],
-      color: '#bae6fd',
+      position: [-0.32, 0.48, -0.22],
+      rotation: [-0.25, -0.2, 0.38],
+      color: '#38bdf8',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.7,
+      roughness: 0.16,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.88,
+      castShadow: true,
+    },
+    {
+      geometry: new THREE.ConeGeometry(0.16, 0.72, 5),
+      disposeSource: true,
+      position: [-0.26, 0.42, 0.3],
+      rotation: [0.32, 0.6, 0.28],
+      color: '#e0f2fe',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.7,
+      roughness: 0.16,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.88,
+      castShadow: true,
+    },
+    {
+      geometry: new THREE.ConeGeometry(0.15, 0.66, 5),
+      disposeSource: true,
+      position: [0.28, 0.38, -0.28],
+      rotation: [-0.3, -0.45, -0.32],
+      color: '#7dd3fc',
       emissive: '#0ea5e9',
       emissiveIntensity: 0.7,
       roughness: 0.16,
@@ -641,27 +1130,26 @@ export function getTrapSharedResources(): TrapSharedGeos {
   const mergedCrystal = mergePartSpecs(crystalParts)[0];
 
   cachedTrapGeos = {
-    socketRing: new THREE.RingGeometry(0.72, 0.9, 6),
+    socketRing: new THREE.RingGeometry(0.74, 0.92, 6),
+    socketRingInner: new THREE.RingGeometry(0.46, 0.56, 6),
     monolithColumn: new THREE.CylinderGeometry(0.61, 0.78, 2.1, 6),
     monolithCrown: new THREE.OctahedronGeometry(0.28, 0),
-    lavaRim: new THREE.RingGeometry(0.9, 1.25, 18),
-    lavaCore: new THREE.CircleGeometry(0.95, 18),
-    lavaPlume: new THREE.ConeGeometry(0.78, 1.9, 9),
-    spikeGrate: new THREE.CircleGeometry(1.15, 8),
+    lavaCraterMeshes,
+    lavaCore: new THREE.CircleGeometry(1.04, 24),
+    lavaWarnRing: new THREE.RingGeometry(0.88, 1.07, 24),
+    lavaPlumeOuter: mergedLavaOuter.geometry,
+    lavaPlumeOuterMat,
+    lavaPlumeInner: mergedLavaInner.geometry,
+    lavaPlumeInnerMat,
+    spikeBaseMeshes,
+    spikeWarnRing: new THREE.RingGeometry(0.95, 1.09, 8),
     spikeCluster: mergedSpikes.geometry,
     spikeMat: mergedSpikes.material,
-    waterDisc: new THREE.CircleGeometry(1.65, 24),
+    waterRimMeshes,
+    waterDisc: new THREE.CircleGeometry(1.56, 28),
+    waterOverlayDisc: new THREE.CircleGeometry(1.5, 28),
+    crystalBaseMeshes,
     crystalCluster: mergedCrystal.geometry,
-    lavaRimMat: new THREE.MeshStandardMaterial({ color: '#1f1210', roughness: 0.9 }),
-    lavaPlumeMat: new THREE.MeshStandardMaterial({
-      color: '#fef08a',
-      emissive: '#ff5500',
-      emissiveIntensity: 2.8,
-      transparent: true,
-      opacity: 0.86,
-      depthWrite: false,
-      toneMapped: false,
-    }),
   };
 
   return cachedTrapGeos;
@@ -1156,15 +1644,16 @@ export function disposeArenaCache(): void {
   cachedProjectiles.clear();
   if (cachedTrapGeos) {
     cachedTrapGeos.socketRing.dispose();
+    cachedTrapGeos.socketRingInner.dispose();
     cachedTrapGeos.monolithColumn.dispose();
     cachedTrapGeos.monolithCrown.dispose();
-    cachedTrapGeos.lavaRim.dispose();
     cachedTrapGeos.lavaCore.dispose();
-    cachedTrapGeos.lavaPlume.dispose();
-    cachedTrapGeos.spikeGrate.dispose();
+    cachedTrapGeos.lavaWarnRing.dispose();
+    cachedTrapGeos.lavaPlumeOuterMat.dispose();
+    cachedTrapGeos.lavaPlumeInnerMat.dispose();
+    cachedTrapGeos.spikeWarnRing.dispose();
     cachedTrapGeos.waterDisc.dispose();
-    cachedTrapGeos.lavaRimMat.dispose();
-    cachedTrapGeos.lavaPlumeMat.dispose();
+    cachedTrapGeos.waterOverlayDisc.dispose();
     cachedTrapGeos = null;
   }
 }

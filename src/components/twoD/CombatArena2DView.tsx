@@ -864,109 +864,424 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           }
         }
 
-        // 3. Floor Traps (Water, Spikes, Lava)
-        for (const trap of sim.traps) {
+        // 3. Floor Traps (Mossy Water Basin, Forged Iron Spike Plate, Volcanic Lava Crater)
+        sim.traps.forEach((trap, trapIdx) => {
           const tx = toX(trap.x);
           const ty = toY(trap.z);
           const tr = trap.radius * scale;
 
           if (trap.kind === 'water') {
-            const wg = ctx.createRadialGradient(tx, ty, tr * 0.1, tx, ty, tr);
-            wg.addColorStop(0, 'rgba(14, 116, 144, 0.82)');
-            wg.addColorStop(0.7, 'rgba(21, 94, 117, 0.68)');
+            ctx.save();
+            ctx.translate(tx, ty);
+
+            // Deep sapphire-to-turquoise radial basin
+            const wg = ctx.createRadialGradient(0, 0, tr * 0.08, 0, 0, tr * 0.98);
+            wg.addColorStop(0, 'rgba(6, 72, 106, 0.92)');
+            wg.addColorStop(0.48, 'rgba(14, 116, 144, 0.86)');
+            wg.addColorStop(0.82, 'rgba(24, 146, 154, 0.72)');
             wg.addColorStop(1, 'rgba(14, 116, 144, 0)');
             ctx.fillStyle = wg;
             ctx.beginPath();
-            ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+            ctx.arc(0, 0, tr * 0.98, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
-            ctx.lineWidth = Math.max(1.2, scale * 0.045);
-            const ripple = ((tSec * 0.45) % 1) * tr * 0.75;
+            // Slowly counter-drifting underwater caustic arcs
+            ctx.save();
+            ctx.rotate(-tSec * 0.22 * (trapIdx % 2 === 0 ? 1 : -1) + trapIdx);
+            ctx.strokeStyle = 'rgba(165, 243, 252, 0.34)';
+            ctx.lineWidth = Math.max(1.1, scale * 0.045);
+            for (let c = 0; c < 5; c++) {
+              const ca = (c / 5) * Math.PI * 2;
+              const cr = tr * (0.28 + (c % 2) * 0.24);
+              ctx.beginPath();
+              ctx.arc(Math.cos(ca) * tr * 0.16, Math.sin(ca) * tr * 0.16, cr, ca, ca + 1.05);
+              ctx.stroke();
+            }
+            ctx.restore();
+
+            // Expanding concentric surface ripples
+            ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+            ctx.lineWidth = Math.max(1.1, scale * 0.04);
+            const ripple = ((tSec * 0.42 + trapIdx * 0.33) % 1) * tr * 0.72;
             ctx.beginPath();
-            ctx.arc(tx, ty, Math.max(4, ripple), 0, Math.PI * 2);
+            ctx.arc(0, 0, Math.max(3, ripple), 0, Math.PI * 2);
             ctx.stroke();
             ctx.beginPath();
-            ctx.arc(tx, ty, Math.max(4, ((ripple + tr * 0.38) % (tr * 0.75))), 0, Math.PI * 2);
+            ctx.arc(0, 0, Math.max(3, (ripple + tr * 0.36) % (tr * 0.72)), 0, Math.PI * 2);
             ctx.stroke();
+
+            // 10 Rounded mossy river stones framing the bank
+            const baseRot = trapIdx * 1.45;
+            for (let i = 0; i < 10; i++) {
+              const a = baseRot + (i / 10) * Math.PI * 2;
+              const dist = tr * (0.9 + (i % 2) * 0.05);
+              const rx = Math.cos(a) * dist;
+              const ry = Math.sin(a) * dist;
+              const stoneR = tr * (0.145 + (i % 3) * 0.025);
+
+              ctx.save();
+              ctx.translate(rx, ry);
+              ctx.rotate(a + 0.5);
+              ctx.fillStyle = i % 2 === 0 ? '#475569' : '#5b6b7a';
+              ctx.strokeStyle = '#1e293b';
+              ctx.lineWidth = Math.max(1, scale * 0.035);
+              ctx.beginPath();
+              ctx.ellipse(0, 0, stoneR * 1.18, stoneR * 0.84, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+
+              // Soft moss cushion on alternating stones
+              if (i % 2 === 0) {
+                ctx.fillStyle = i % 4 === 0 ? 'rgba(47, 128, 76, 0.88)' : 'rgba(66, 150, 88, 0.84)';
+                ctx.beginPath();
+                ctx.ellipse(-stoneR * 0.15, -stoneR * 0.1, stoneR * 0.62, stoneR * 0.45, 0.3, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+            }
+
+            // 2 Notched floating lily pads + delicate blossom on the first pad
+            const pads: Array<[number, number, number, number, boolean]> = [
+              [Math.cos(baseRot + 0.5) * tr * 0.52, Math.sin(baseRot + 0.5) * tr * 0.52, tr * 0.16, baseRot + 0.9, true],
+              [Math.cos(baseRot + 3.4) * tr * 0.56, Math.sin(baseRot + 3.4) * tr * 0.56, tr * 0.135, baseRot + 2.4, false],
+            ];
+            for (const [px, py, pr, prot, hasFlower] of pads) {
+              ctx.save();
+              ctx.translate(px, py);
+              ctx.rotate(prot);
+              ctx.fillStyle = hasFlower ? '#2e854b' : '#256f40';
+              ctx.strokeStyle = '#14532d';
+              ctx.lineWidth = Math.max(0.9, scale * 0.03);
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.arc(0, 0, pr, 0.25, Math.PI * 2 - 0.25);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              if (hasFlower) {
+                ctx.fillStyle = '#fbcfe8';
+                for (let p = 0; p < 5; p++) {
+                  const pa = (p / 5) * Math.PI * 2;
+                  ctx.beginPath();
+                  ctx.ellipse(
+                    Math.cos(pa) * pr * 0.28,
+                    Math.sin(pa) * pr * 0.28,
+                    pr * 0.22,
+                    pr * 0.11,
+                    pa,
+                    0,
+                    Math.PI * 2
+                  );
+                  ctx.fill();
+                }
+                ctx.fillStyle = '#fde047';
+                ctx.beginPath();
+                ctx.arc(0, 0, pr * 0.16, 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+            }
+
+            ctx.restore();
           } else if (trap.kind === 'spikes') {
-            // Metallic octagonal grate
-            ctx.fillStyle =
-              trap.state === 'telegraph'
-                ? `rgba(245, 158, 11, ${0.4 + Math.sin(tSec * 22) * 0.25})`
-                : trap.state === 'active'
-                ? 'rgba(220, 38, 38, 0.35)'
-                : 'rgba(51, 65, 85, 0.72)';
-            ctx.strokeStyle =
-              trap.state === 'telegraph' ? '#fbbf24' : trap.state === 'active' ? '#f87171' : '#94a3b8';
-            ctx.lineWidth = Math.max(1.6, scale * 0.06);
+            ctx.save();
+            ctx.translate(tx, ty);
+
+            const drawOctagon = (rad: number) => {
+              ctx.beginPath();
+              for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+                const ox = Math.cos(a) * rad;
+                const oy = Math.sin(a) * rad;
+                if (i === 0) ctx.moveTo(ox, oy);
+                else ctx.lineTo(ox, oy);
+              }
+              ctx.closePath();
+            };
+
+            // Outer beveled forged iron frame
+            ctx.fillStyle = '#334155';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = Math.max(1.5, scale * 0.055);
+            drawOctagon(tr * 0.98);
+            ctx.fill();
+            ctx.stroke();
+
+            // Inner recessed iron deck
+            ctx.fillStyle = '#1e293b';
+            drawOctagon(tr * 0.82);
+            ctx.fill();
+
+            // Iron grate crossbars
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = Math.max(1.4, scale * 0.055);
+            const barSpan = tr * 0.78;
             ctx.beginPath();
+            ctx.moveTo(-barSpan, 0);
+            ctx.lineTo(barSpan, 0);
+            ctx.moveTo(0, -barSpan);
+            ctx.lineTo(0, barSpan);
+            ctx.moveTo(-barSpan * 0.72, -barSpan * 0.72);
+            ctx.lineTo(barSpan * 0.72, barSpan * 0.72);
+            ctx.moveTo(barSpan * 0.72, -barSpan * 0.72);
+            ctx.lineTo(-barSpan * 0.72, barSpan * 0.72);
+            ctx.stroke();
+
+            // Glowing octagonal hazard border
+            const warnAlpha =
+              trap.state === 'telegraph'
+                ? 0.55 + Math.sin(tSec * 24) * 0.4
+                : trap.state === 'active'
+                ? 0.92
+                : 0.35;
+            ctx.strokeStyle =
+              trap.state === 'telegraph'
+                ? `rgba(251, 191, 36, ${warnAlpha})`
+                : trap.state === 'active'
+                ? `rgba(239, 68, 68, ${warnAlpha})`
+                : `rgba(180, 120, 40, ${warnAlpha})`;
+            ctx.lineWidth = Math.max(2, scale * 0.075);
+            drawOctagon(tr * 0.89);
+            ctx.stroke();
+
+            // 8 Polished brass/bronze rivets on the octagonal rim
             for (let i = 0; i < 8; i++) {
               const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-              const sx = tx + Math.cos(a) * tr * 0.92;
-              const sy = ty + Math.sin(a) * tr * 0.92;
-              if (i === 0) ctx.moveTo(sx, sy);
-              else ctx.lineTo(sx, sy);
-            }
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-
-            // 5 steel spikes when active or telegraphing
-            const spikeScale =
-              trap.state === 'active' ? 1 : trap.state === 'telegraph' ? 0.38 : 0.16;
-            const offsets: Array<[number, number]> = [
-              [0, 0],
-              [-0.45, -0.4],
-              [0.45, -0.4],
-              [-0.45, 0.4],
-              [0.45, 0.4],
-            ];
-            for (const [ox, oz] of offsets) {
-              const sx = tx + ox * tr;
-              const sy = ty + oz * tr;
-              const sr = tr * 0.22 * spikeScale;
-              ctx.fillStyle = trap.state === 'active' ? '#f8fafc' : '#cbd5e1';
+              const rx = Math.cos(a) * tr * 0.86;
+              const ry = Math.sin(a) * tr * 0.86;
+              ctx.fillStyle = '#d99b38';
+              ctx.strokeStyle = '#451a03';
+              ctx.lineWidth = Math.max(0.8, scale * 0.025);
               ctx.beginPath();
-              ctx.arc(sx, sy, Math.max(2, sr), 0, Math.PI * 2);
+              ctx.arc(rx, ry, Math.max(1.8, tr * 0.052), 0, Math.PI * 2);
               ctx.fill();
+              ctx.stroke();
             }
+
+            // 9 Recessed bronze-bezel ports + 9 forged square-blade steel spikes
+            const spikeCoords: Array<[number, number, boolean]> = [
+              [0, 0, true],
+              [-0.37, -0.37, false],
+              [0.37, -0.37, false],
+              [-0.37, 0.37, false],
+              [0.37, 0.37, false],
+              [0, -0.64, false],
+              [0, 0.64, false],
+              [-0.64, 0, false],
+              [0.64, 0, false],
+            ];
+            const rattleX =
+              trap.state === 'telegraph' ? Math.sin(tSec * 60 + trapIdx) * scale * 0.025 : 0;
+            const rattleY =
+              trap.state === 'telegraph' ? Math.cos(tSec * 54 + trapIdx) * scale * 0.025 : 0;
+
+            for (const [ox, oz, isCenter] of spikeCoords) {
+              const sx = ox * tr;
+              const sy = oz * tr;
+              const holeR = tr * (isCenter ? 0.115 : 0.09);
+
+              // Dark recessed hole + bronze bezel
+              ctx.fillStyle = '#090d14';
+              ctx.strokeStyle = '#b47828';
+              ctx.lineWidth = Math.max(1.1, scale * 0.036);
+              ctx.beginPath();
+              ctx.arc(sx, sy, holeR, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+
+              // Faceted diamond steel blade emerging from socket
+              if (trap.state === 'active' || trap.state === 'telegraph') {
+                const bladeR =
+                  holeR * (trap.state === 'active' ? 1.55 : 0.78);
+                const bx = sx + rattleX;
+                const by = sy + rattleY;
+
+                // Ground drop shadow for 3D depth when extended
+                if (trap.state === 'active') {
+                  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+                  ctx.beginPath();
+                  ctx.ellipse(bx + bladeR * 0.25, by + bladeR * 0.25, bladeR * 0.85, bladeR * 0.55, 0.4, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+
+                // 4-point forged blade silhouette
+                ctx.fillStyle = trap.state === 'active' ? '#cbd5e1' : '#94a3b8';
+                ctx.strokeStyle = '#334155';
+                ctx.lineWidth = Math.max(0.9, scale * 0.028);
+                ctx.beginPath();
+                ctx.moveTo(bx, by - bladeR);
+                ctx.lineTo(bx + bladeR * 0.72, by);
+                ctx.lineTo(bx, by + bladeR);
+                ctx.lineTo(bx - bladeR * 0.72, by);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                // Bright honed steel apex glint
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(bx, by, Math.max(1.4, bladeR * 0.26), 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
+            ctx.restore();
           } else if (trap.kind === 'lava') {
-            // Volcanic dark rim
-            ctx.fillStyle = '#1f1210';
+            ctx.save();
+            ctx.translate(tx, ty);
+            const craterRot = trapIdx * 1.15;
+
+            // Scorched dark outer crater bed
+            ctx.fillStyle = '#180d0b';
             ctx.beginPath();
-            ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+            ctx.arc(0, 0, tr * 1.04, 0, Math.PI * 2);
             ctx.fill();
 
-            const coreGrad = ctx.createRadialGradient(tx, ty, tr * 0.08, tx, ty, tr * 0.85);
+            // 10 Jagged sculpted basalt rock segments forming the crater rim
+            for (let i = 0; i < 10; i++) {
+              const a = craterRot + (i / 10) * Math.PI * 2;
+              const dist = tr * (0.88 + (i % 3) * 0.04);
+              const rSize = tr * (0.19 + (i % 2) * 0.045);
+              ctx.save();
+              ctx.translate(Math.cos(a) * dist, Math.sin(a) * dist);
+              ctx.rotate(a + 0.4);
+              ctx.fillStyle = i % 2 === 0 ? '#2b1b18' : '#3a241f';
+              ctx.strokeStyle = '#140a08';
+              ctx.lineWidth = Math.max(1, scale * 0.035);
+              ctx.beginPath();
+              for (let v = 0; v < 5; v++) {
+                const va = (v / 5) * Math.PI * 2;
+                const vr = rSize * (v % 2 === 0 ? 1.1 : 0.76);
+                if (v === 0) ctx.moveTo(Math.cos(va) * vr, Math.sin(va) * vr);
+                else ctx.lineTo(Math.cos(va) * vr, Math.sin(va) * vr);
+              }
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // 6 Glowing radial magma cracks slicing through the basalt rim
+            ctx.strokeStyle =
+              trap.state === 'active'
+                ? '#fef08a'
+                : trap.state === 'telegraph'
+                ? '#fb923c'
+                : '#ea580c';
+            ctx.lineWidth = Math.max(1.6, scale * 0.06);
+            for (let i = 0; i < 6; i++) {
+              const a = craterRot + (i / 6) * Math.PI * 2 + 0.26;
+              ctx.beginPath();
+              ctx.moveTo(Math.cos(a) * tr * 0.68, Math.sin(a) * tr * 0.68);
+              ctx.lineTo(Math.cos(a) * tr * 1.02, Math.sin(a) * tr * 1.02);
+              ctx.stroke();
+            }
+
+            // Boiling magma pool core
+            const coreGrad = ctx.createRadialGradient(0, 0, tr * 0.08, 0, 0, tr * 0.8);
             if (trap.state === 'active') {
-              coreGrad.addColorStop(0, '#fef08a');
-              coreGrad.addColorStop(0.5, '#ff5500');
-              coreGrad.addColorStop(1, 'rgba(220, 38, 38, 0.2)');
+              coreGrad.addColorStop(0, '#fef9c3');
+              coreGrad.addColorStop(0.45, '#ff6a00');
+              coreGrad.addColorStop(0.85, '#dc2626');
+              coreGrad.addColorStop(1, 'rgba(127, 29, 29, 0.35)');
             } else if (trap.state === 'telegraph') {
-              const alpha = 0.55 + Math.sin(tSec * 22) * 0.35;
-              coreGrad.addColorStop(0, `rgba(253, 224, 71, ${alpha})`);
-              coreGrad.addColorStop(0.65, `rgba(249, 115, 22, ${alpha * 0.85})`);
-              coreGrad.addColorStop(1, 'rgba(127, 29, 29, 0.15)');
+              const alpha = 0.68 + Math.sin(tSec * 22) * 0.28;
+              coreGrad.addColorStop(0, `rgba(254, 240, 138, ${alpha})`);
+              coreGrad.addColorStop(0.55, `rgba(249, 115, 22, ${alpha * 0.92})`);
+              coreGrad.addColorStop(1, 'rgba(127, 29, 29, 0.4)');
             } else {
-              coreGrad.addColorStop(0, '#7c2d12');
-              coreGrad.addColorStop(1, '#29120c');
+              coreGrad.addColorStop(0, '#ea580c');
+              coreGrad.addColorStop(0.5, '#9a240e');
+              coreGrad.addColorStop(1, '#36110a');
             }
             ctx.fillStyle = coreGrad;
             ctx.beginPath();
-            ctx.arc(tx, ty, tr * 0.85, 0, Math.PI * 2);
+            ctx.arc(0, 0, tr * 0.78, 0, Math.PI * 2);
             ctx.fill();
 
-            if (trap.state === 'active') {
-              const flare = tr * (1.02 + Math.sin(tSec * 26) * 0.12);
-              ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
-              ctx.lineWidth = Math.max(2, scale * 0.08);
+            // Cooled floating dark basalt crust spots & boiling magma bubbles
+            ctx.save();
+            ctx.rotate(tSec * (trap.state === 'active' ? 0.65 : 0.16) * (trapIdx % 2 === 0 ? 1 : -1));
+            ctx.fillStyle = 'rgba(34, 15, 12, 0.7)';
+            for (let b = 0; b < 4; b++) {
+              const ba = (b / 4) * Math.PI * 2 + 0.4;
               ctx.beginPath();
-              ctx.arc(tx, ty, flare * 0.72, 0, Math.PI * 2);
+              ctx.ellipse(
+                Math.cos(ba) * tr * 0.42,
+                Math.sin(ba) * tr * 0.42,
+                tr * 0.13,
+                tr * 0.085,
+                ba,
+                0,
+                Math.PI * 2
+              );
+              ctx.fill();
+            }
+            // Glowing magma blisters
+            ctx.fillStyle =
+              trap.state === 'idle' ? 'rgba(251, 146, 60, 0.72)' : 'rgba(254, 249, 195, 0.9)';
+            for (let b = 0; b < 3; b++) {
+              const ba = (b / 3) * Math.PI * 2;
+              const br = tr * (0.08 + 0.03 * Math.sin(tSec * 6 + b * 2));
+              ctx.beginPath();
+              ctx.arc(Math.cos(ba) * tr * 0.24, Math.sin(ba) * tr * 0.24, br, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+
+            // Telegraph pulsing heat ring
+            if (trap.state === 'telegraph') {
+              const pulse = 0.48 + Math.sin(tSec * 22) * 0.42;
+              ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
+              ctx.lineWidth = Math.max(2, scale * 0.075);
+              ctx.beginPath();
+              ctx.arc(0, 0, tr * (0.82 + Math.sin(tSec * 14) * 0.05), 0, Math.PI * 2);
               ctx.stroke();
             }
+
+            // Active multi-layered swirling flame corona + magma droplets
+            if (trap.state === 'active') {
+              ctx.save();
+              ctx.rotate(tSec * 4.2);
+              const flare = tr * (0.9 + Math.sin(tSec * 26) * 0.12);
+              ctx.fillStyle = 'rgba(255, 110, 15, 0.55)';
+              ctx.beginPath();
+              for (let k = 0; k < 12; k++) {
+                const ka = (k / 12) * Math.PI * 2;
+                const kr = k % 2 === 0 ? flare : flare * 0.52;
+                if (k === 0) ctx.moveTo(Math.cos(ka) * kr, Math.sin(ka) * kr);
+                else ctx.lineTo(Math.cos(ka) * kr, Math.sin(ka) * kr);
+              }
+              ctx.closePath();
+              ctx.fill();
+
+              // White-hot inner flame star
+              ctx.fillStyle = 'rgba(254, 249, 195, 0.88)';
+              ctx.beginPath();
+              for (let k = 0; k < 8; k++) {
+                const ka = (k / 8) * Math.PI * 2 + 0.2;
+                const kr = k % 2 === 0 ? flare * 0.55 : flare * 0.26;
+                if (k === 0) ctx.moveTo(Math.cos(ka) * kr, Math.sin(ka) * kr);
+                else ctx.lineTo(Math.cos(ka) * kr, Math.sin(ka) * kr);
+              }
+              ctx.closePath();
+              ctx.fill();
+
+              // 4 Flying glowing magma droplets
+              ctx.fillStyle = '#fef08a';
+              for (let d = 0; d < 4; d++) {
+                const da = (d / 4) * Math.PI * 2 + 0.5;
+                const dd = flare * (0.82 + 0.16 * Math.sin(tSec * 18 + d));
+                ctx.beginPath();
+                ctx.arc(Math.cos(da) * dd, Math.sin(da) * dd, Math.max(2, tr * 0.08), 0, Math.PI * 2);
+                ctx.fill();
+              }
+              ctx.restore();
+            }
+
+            ctx.restore();
           }
-        }
+        });
 
         // 4. Phasing Monolith Barriers
         const runeColor =
@@ -979,15 +1294,28 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           const by = toY(b.z);
           const br = b.radius * scale;
 
-          // Floor socket hexagon
+          // Double geometric floor socket hexagons (3D parity)
           ctx.strokeStyle = runeColor;
-          ctx.globalAlpha = b.state === 'sunken' ? 0.32 : 0.75;
+          ctx.globalAlpha = b.state === 'sunken' ? 0.34 : 0.76;
           ctx.lineWidth = Math.max(1.5, scale * 0.06);
           ctx.beginPath();
           for (let i = 0; i < 6; i++) {
             const a = (i / 6) * Math.PI * 2;
-            const hx = bx + Math.cos(a) * br * 1.04;
-            const hy = by + Math.sin(a) * br * 1.04;
+            const hx = bx + Math.cos(a) * br * 1.06;
+            const hy = by + Math.sin(a) * br * 1.06;
+            if (i === 0) ctx.moveTo(hx, hy);
+            else ctx.lineTo(hx, hy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.globalAlpha = b.state === 'sunken' ? 0.22 : 0.45;
+          ctx.lineWidth = Math.max(1.1, scale * 0.04);
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+            const hx = bx + Math.cos(a) * br * 0.72;
+            const hy = by + Math.sin(a) * br * 0.72;
             if (i === 0) ctx.moveTo(hx, hy);
             else ctx.lineTo(hx, hy);
           }
@@ -1043,6 +1371,15 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.save();
           ctx.translate(kx, ky);
           ctx.rotate((c.x * 1.3 + c.z * 0.9) % (Math.PI * 2));
+
+          // Sculpted stone pedestal & cyan rune collar beneath crystal
+          ctx.fillStyle = '#1e293b';
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+          ctx.lineWidth = Math.max(1.3, scale * 0.045);
+          ctx.beginPath();
+          ctx.arc(0, 0, kr * 0.94, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
 
           // Cyan crystal glow halo
           const cg = ctx.createRadialGradient(0, 0, kr * 0.1, 0, 0, kr * 1.4);

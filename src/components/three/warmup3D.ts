@@ -10,7 +10,9 @@ import { getPiecePrototype } from './pieceGeometryCache';
 import {
   getArenaFloorTexture,
   getArenaStoneBumpTexture,
+  getLavaTrapTexture,
   getSuddenDeathLavaTexture,
+  getWaterCausticOverlayTexture,
   getWaterPoolTexture,
 } from './textures';
 
@@ -33,6 +35,8 @@ export function scheduleArenaCacheWarmup(): () => void {
     () => {
       getArenaStoneBumpTexture();
       getWaterPoolTexture();
+      getWaterCausticOverlayTexture();
+      getLavaTrapTexture();
       getSuddenDeathLavaTexture();
     },
     () => {

@@ -12,6 +12,8 @@ interface TextureCache {
   arenaMid?: THREE.CanvasTexture;
   arenaDark?: THREE.CanvasTexture;
   waterPool?: THREE.CanvasTexture;
+  waterCaustic?: THREE.CanvasTexture;
+  lavaTrap?: THREE.CanvasTexture;
   lavaFissure?: THREE.CanvasTexture;
   suddenDeathLava?: THREE.CanvasTexture;
   armorBump?: THREE.CanvasTexture;
@@ -479,28 +481,243 @@ export function getWaterPoolTexture(): THREE.CanvasTexture {
   if (cache.waterPool) return cache.waterPool;
   const size = 256;
   const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(5151);
   const cx = size / 2;
   const cy = size / 2;
 
   ctx.clearRect(0, 0, size, size);
-  const rg = ctx.createRadialGradient(cx, cy, 10, cx, cy, 120);
-  rg.addColorStop(0, 'rgba(24, 110, 140, 0.88)');
-  rg.addColorStop(0.65, 'rgba(18, 86, 108, 0.78)');
-  rg.addColorStop(0.9, 'rgba(42, 130, 128, 0.45)');
-  rg.addColorStop(1, 'rgba(18, 86, 108, 0)');
+
+  // Rich depth-graded basin (deep sapphire-teal core -> turquoise mid -> emerald shallow rim)
+  const rg = ctx.createRadialGradient(cx, cy, 8, cx, cy, 122);
+  rg.addColorStop(0, 'rgba(6, 72, 106, 0.94)');
+  rg.addColorStop(0.42, 'rgba(12, 108, 138, 0.9)');
+  rg.addColorStop(0.74, 'rgba(20, 142, 152, 0.78)');
+  rg.addColorStop(0.9, 'rgba(56, 178, 172, 0.42)');
+  rg.addColorStop(1, 'rgba(14, 116, 144, 0)');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, size, size);
 
-  ctx.strokeStyle = 'rgba(140, 230, 250, 0.35)';
-  ctx.lineWidth = 2;
-  for (let r = 26; r <= 98; r += 24) {
+  // Subtle submerged river-bed depth mottling
+  for (let i = 0; i < 24; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 16 + rand() * 82;
+    const px = cx + Math.cos(a) * dist;
+    const py = cy + Math.sin(a) * dist;
+    const pr = 10 + rand() * 20;
+    const mg = ctx.createRadialGradient(px, py, 1, px, py, pr);
+    if (i % 2 === 0) {
+      mg.addColorStop(0, 'rgba(56, 212, 232, 0.16)');
+      mg.addColorStop(1, 'rgba(56, 212, 232, 0)');
+    } else {
+      mg.addColorStop(0, 'rgba(7, 46, 68, 0.22)');
+      mg.addColorStop(1, 'rgba(7, 46, 68, 0)');
+    }
+    ctx.fillStyle = mg;
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Luminous underwater caustic light arcs
+  for (let i = 0; i < 20; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 18 + rand() * 72;
+    const r = 12 + rand() * 24;
+    const start = rand() * Math.PI * 2;
+    const span = 0.75 + rand() * 1.35;
+    ctx.strokeStyle =
+      i % 3 === 0 ? 'rgba(186, 244, 255, 0.34)' : 'rgba(103, 232, 249, 0.24)';
+    ctx.lineWidth = 1.2 + rand() * 1.4;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, r, start, start + span);
+    ctx.stroke();
+  }
+
+  // Soft shoreline foam wisps near outer rim
+  for (let i = 0; i < 14; i++) {
+    const start = (i / 14) * Math.PI * 2 + rand() * 0.2;
+    const span = 0.18 + rand() * 0.22;
+    const rad = 98 + (rand() - 0.5) * 12;
+    ctx.strokeStyle = `rgba(224, 248, 255, ${0.22 + rand() * 0.2})`;
+    ctx.lineWidth = 1.6 + rand() * 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, start, start + span);
     ctx.stroke();
   }
 
   cache.waterPool = finalizeTexture(canvas);
   return cache.waterPool;
+}
+
+/**
+ * Semi-transparent counter-rotating caustic & surface glint overlay for Enhanced Arena water pools.
+ */
+export function getWaterCausticOverlayTexture(): THREE.CanvasTexture {
+  if (cache.waterCaustic) return cache.waterCaustic;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(5252);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft circular clip so rotating overlay never reveals square edges
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 114, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Concentric broken surface ripple arcs
+  const radii = [28, 52, 76, 98];
+  for (const rad of radii) {
+    for (let seg = 0; seg < 4; seg++) {
+      const start = (seg / 4) * Math.PI * 2 + rand() * 0.55;
+      const span = 0.55 + rand() * 0.65;
+      ctx.strokeStyle = `rgba(207, 250, 254, ${0.24 + rand() * 0.18})`;
+      ctx.lineWidth = 1.4 + rand() * 1.1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad + (rand() - 0.5) * 5, start, start + span);
+      ctx.stroke();
+    }
+  }
+
+  // Intersecting bright caustic web streaks
+  for (let i = 0; i < 18; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 12 + rand() * 76;
+    const px = cx + Math.cos(a) * dist;
+    const py = cy + Math.sin(a) * dist;
+    const rr = 10 + rand() * 18;
+    const start = rand() * Math.PI * 2;
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.32)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(px, py, rr, start, start + 1.0 + rand() * 0.9);
+    ctx.stroke();
+  }
+
+  // Specular water glints
+  for (let i = 0; i < 22; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 8 + rand() * 88;
+    const gx = cx + Math.cos(a) * dist;
+    const gy = cy + Math.sin(a) * dist;
+    const gr = 2.5 + rand() * 4.5;
+    const sg = ctx.createRadialGradient(gx, gy, 0.4, gx, gy, gr);
+    sg.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+    sg.addColorStop(0.5, 'rgba(165, 243, 252, 0.35)');
+    sg.addColorStop(1, 'rgba(165, 243, 252, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  cache.waterCaustic = finalizeTexture(canvas);
+  return cache.waterCaustic;
+}
+
+/**
+ * Procedural boiling magma crater texture for Enhanced Arena lava traps:
+ * incandescent golden-orange fissures, glowing magma blisters, and dark floating basalt islands.
+ */
+export function getLavaTrapTexture(): THREE.CanvasTexture {
+  if (cache.lavaTrap) return cache.lavaTrap;
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size);
+  const rand = seededRand(6161);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Glowing molten core base with smooth circular falloff
+  const baseGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 122);
+  baseGrad.addColorStop(0, 'rgba(254, 240, 138, 0.98)');
+  baseGrad.addColorStop(0.28, 'rgba(255, 122, 18, 0.96)');
+  baseGrad.addColorStop(0.62, 'rgba(210, 42, 12, 0.95)');
+  baseGrad.addColorStop(0.86, 'rgba(110, 18, 10, 0.88)');
+  baseGrad.addColorStop(1, 'rgba(42, 10, 8, 0)');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 118, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Branching white-gold incandescent magma veins
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 6, cy + Math.sin(a) * 6);
+    let r = 10;
+    let curA = a;
+    for (let step = 0; step < 5; step++) {
+      r += 18 + rand() * 8;
+      curA += (rand() - 0.5) * 0.34;
+      ctx.lineTo(cx + Math.cos(curA) * r, cy + Math.sin(curA) * r);
+    }
+    ctx.strokeStyle = 'rgba(255, 245, 168, 0.85)';
+    ctx.lineWidth = 3.2 - i * 0.1;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 130, 16, 0.45)';
+    ctx.lineWidth = 7.5;
+    ctx.stroke();
+  }
+
+  // Floating cooled volcanic basalt crust plates for strong dark/glowing contrast
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + 0.18 + (rand() - 0.5) * 0.25;
+    const dist = 34 + rand() * 58;
+    const px = cx + Math.cos(a) * dist;
+    const py = cy + Math.sin(a) * dist;
+    const rad = 11 + rand() * 14;
+
+    ctx.beginPath();
+    const sides = 6;
+    for (let s = 0; s < sides; s++) {
+      const sa = (s / sides) * Math.PI * 2 + rand() * 0.35;
+      const sr = rad * (0.68 + rand() * 0.42);
+      const vx = px + Math.cos(sa) * sr;
+      const vy = py + Math.sin(sa) * sr;
+      if (s === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(34, 15, 12, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 118, 22, 0.62)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Hot boiling magma blisters near the core
+  for (let i = 0; i < 14; i++) {
+    const a = rand() * Math.PI * 2;
+    const dist = 6 + rand() * 74;
+    const bx = cx + Math.cos(a) * dist;
+    const by = cy + Math.sin(a) * dist;
+    const br = 5 + rand() * 10;
+    const bg = ctx.createRadialGradient(bx, by, 0.8, bx, by, br);
+    bg.addColorStop(0, 'rgba(255, 253, 210, 0.92)');
+    bg.addColorStop(0.55, 'rgba(255, 148, 24, 0.55)');
+    bg.addColorStop(1, 'rgba(255, 80, 0, 0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  cache.lavaTrap = finalizeTexture(canvas);
+  return cache.lavaTrap;
 }
 
 /**
@@ -686,6 +903,8 @@ export function disposeCachedTextures(): void {
   cache.arenaMid?.dispose();
   cache.arenaDark?.dispose();
   cache.waterPool?.dispose();
+  cache.waterCaustic?.dispose();
+  cache.lavaTrap?.dispose();
   cache.lavaFissure?.dispose();
   cache.suddenDeathLava?.dispose();
   cache.armorBump?.dispose();
@@ -706,6 +925,8 @@ export function disposeCachedTextures(): void {
   cache.arenaMid = undefined;
   cache.arenaDark = undefined;
   cache.waterPool = undefined;
+  cache.waterCaustic = undefined;
+  cache.lavaTrap = undefined;
   cache.lavaFissure = undefined;
   cache.suddenDeathLava = undefined;
   cache.armorBump = undefined;
