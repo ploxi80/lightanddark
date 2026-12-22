@@ -187,10 +187,11 @@ export const RulesModal: React.FC = () => {
                 </h3>
                 <ul className="list-disc pl-5 space-y-1 text-slate-300">
                   <li><strong>Phasing-Monolithen:</strong> Solide (blockt alle & Schüsse) → Pulsierend (verlangsamt Bodenfiguren, Schüsse fliegen durch) → Versunken (komplett frei).</li>
-                  <li><strong>Lava-Spalten & Stachelplatten:</strong> Kündigen sich deutlich an (Telegraph) und verletzen Bodenfiguren.</li>
+                  <li><strong>Lava-Spalten (Vulkan-Geysire):</strong> Kündigen sich deutlich an (Telegraph) und verletzen beim Ausbruch <strong>alle Einheiten</strong> (auch fliegende!).</li>
+                  <li><strong>Stachelplatten:</strong> Kündigen sich deutlich an (Telegraph) und verletzen Bodenfiguren.</li>
                   <li><strong>Wasser-/Sumpfzonen:</strong> Verlangsamen Bodenfiguren.</li>
                   <li><strong>Zerstörbare Kristalle:</strong> Bieten Deckung, bekommen Risse und zerbersten bei Treffern.</li>
-                  <li><strong>Flug-Regel:</strong> Fliegende Einheiten ignorieren Bodenfallen (Lava, Stacheln, Wasser), nicht jedoch hohe solide Säulen/Kristalle.</li>
+                  <li><strong>Flug-Regel:</strong> Fliegende Einheiten ignorieren <strong>Stachelplatten &amp; Wasserzonen</strong>, werden jedoch von <strong>hochspritzenden Lava-Ausbrüchen</strong>, hohen soliden Säulen/Kristallen und Sudden-Death-Lava getroffen.</li>
                   <li><strong>🔥 Arena Sudden Death (Standard: Ein):</strong> Lebt nach <strong>30 Sekunden</strong> noch niemand allein, frisst sich glühende Lava binnen 30 s gleichmäßig von allen 4 Rändern nach innen und verursacht bei <strong>allen Einheiten</strong> (auch fliegenden) <strong>−1 HP/Sek.</strong></li>
                 </ul>
               </div>

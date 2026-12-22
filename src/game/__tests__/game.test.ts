@@ -362,7 +362,7 @@ describe('Real-Time Combat Simulation & Special Unit Abilities', () => {
     expect(sim.defender.x).toBeGreaterThan(initialBansheeX + 0.4);
   });
 
-  it('flying units ignore active Lava/Spike traps while ground units take damage, and handles Double-KO', () => {
+  it('erupting Lava traps damage BOTH flying and ground units while flyers ignore Spikes & Water, and handles Double-KO', () => {
     const sim = createCombatState(
       {
         tile: { col: 4, row: 4 },
@@ -392,9 +392,9 @@ describe('Real-Time Combat Simulation & Special Unit Abilities', () => {
       'enhanced'
     );
 
-    // Activate both lava traps directly and place flyer on trap 0, ground unit on trap 1
-    const lava0 = sim.traps.find((t) => t.id === 1)!;
-    const lava1 = sim.traps.find((t) => t.id === 2)!;
+    // 1. Activate both lava traps directly and place flyer on trap 0, ground unit on trap 1
+    const lava0 = sim.traps.find((t) => t.kind === 'lava')!;
+    const lava1 = sim.traps.filter((t) => t.kind === 'lava')[1]!;
     lava0.timer = lava0.period * 0.8;
     lava1.timer = lava1.period * 0.8;
     sim.attacker.x = lava0.x;
@@ -409,8 +409,44 @@ describe('Real-Time Combat Simulation & Special Unit Abilities', () => {
       0.04
     );
 
-    expect(sim.attacker.hp).toBe(15); // Flyer untouched by lava!
-    expect(sim.defender.hp).toBeLessThan(7.5); // Ground unit burned!
+    expect(sim.attacker.hp).toBeLessThan(15); // Flyer IS damaged by erupting lava geyser!
+    expect(sim.defender.hp).toBeLessThan(7.5); // Ground unit burned too!
+
+    // Flying Combat AI must actively steer away from an active lava trap
+    sim.attacker.x = lava0.x + 0.5;
+    sim.attacker.z = lava0.z;
+    sim.attacker.aiSteerX = 0;
+    sim.attacker.aiSteerZ = 0;
+    sim.defender.x = lava0.x - 4.5;
+    sim.defender.z = lava0.z;
+    const flyerAi = computeCombatAiInput(sim, 'attacker', 'hard');
+    expect(flyerAi.moveX).toBeGreaterThan(0.1);
+
+    // 2. Activate both Spike traps -> flyer stays untouched while ground unit takes damage!
+    const spikes = sim.traps.filter((t) => t.kind === 'spikes');
+    const spike0 = spikes[0]!;
+    const spike1 = spikes[1] ?? spike0;
+    spike0.timer = spike0.period * 0.8;
+    spike1.timer = spike1.period * 0.8;
+    sim.hitstopTimer = 0;
+    sim.attacker.trapDamageCooldown = 0;
+    sim.defender.trapDamageCooldown = 0;
+    const flyerHpBeforeSpikes = sim.attacker.hp;
+    const groundHpBeforeSpikes = sim.defender.hp;
+    sim.attacker.x = spike0.x;
+    sim.attacker.z = spike0.z;
+    sim.defender.x = spike1.x;
+    sim.defender.z = spike1.z;
+
+    stepCombatSimulation(
+      sim,
+      { moveX: 0, moveZ: 0, fire: false },
+      { moveX: 0, moveZ: 0, fire: false },
+      0.04
+    );
+
+    expect(sim.attacker.hp).toBe(flyerHpBeforeSpikes); // Flyer still ignores Spike plates!
+    expect(sim.defender.hp).toBeLessThan(groundHpBeforeSpikes); // Ground unit hurt by Spikes!
 
     // Simultaneous KO -> Double-KO
     sim.attacker.hp = 0;

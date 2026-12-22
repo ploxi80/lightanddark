@@ -925,30 +925,29 @@ export function computeCombatAiInput(
     }
   }
 
-  // 3. Avoid active/telegraphed Lava & Spikes and Water pools with smooth radial falloff (GROUND units only!)
-  if (!self.isFlying) {
-    for (const trap of state.traps) {
-      const tx = self.x - trap.x;
-      const tz = self.z - trap.z;
-      const tDist = Math.hypot(tx, tz);
-      const safeRadius = trap.radius + self.radius + 1.25;
-      if (tDist < safeRadius) {
-        const falloff = Math.max(0, Math.min(1, (safeRadius - tDist) / 1.35));
-        const weight =
-          trap.kind === 'water'
-            ? 0.95
-            : trap.state === 'active'
-            ? 3.4
-            : trap.state === 'telegraph'
-            ? 2.8
-            : 0.35;
-        const nx = tDist > 0.01 ? tx / tDist : 1;
-        const nz = tDist > 0.01 ? tz / tDist : 0;
-        steerX += nx * weight * falloff * dodgeSkill;
-        steerZ += nz * weight * falloff * dodgeSkill;
-        if ((trap.state === 'active' || trap.state === 'telegraph') && falloff > 0.4) {
-          urgentDodge = true;
-        }
+  // 3. Avoid active/telegraphed Lava (ALL units — erupting geysers hit flyers too!) and Spikes/Water (GROUND units only)
+  for (const trap of state.traps) {
+    if (self.isFlying && trap.kind !== 'lava') continue;
+    const tx = self.x - trap.x;
+    const tz = self.z - trap.z;
+    const tDist = Math.hypot(tx, tz);
+    const safeRadius = trap.radius + self.radius + 1.25;
+    if (tDist < safeRadius) {
+      const falloff = Math.max(0, Math.min(1, (safeRadius - tDist) / 1.35));
+      const weight =
+        trap.kind === 'water'
+          ? 0.95
+          : trap.state === 'active'
+          ? 3.4
+          : trap.state === 'telegraph'
+          ? 2.8
+          : 0.35;
+      const nx = tDist > 0.01 ? tx / tDist : 1;
+      const nz = tDist > 0.01 ? tz / tDist : 0;
+      steerX += nx * weight * falloff * dodgeSkill;
+      steerZ += nz * weight * falloff * dodgeSkill;
+      if ((trap.state === 'active' || trap.state === 'telegraph') && falloff > 0.4) {
+        urgentDodge = true;
       }
     }
   }

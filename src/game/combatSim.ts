@@ -1003,11 +1003,14 @@ function stepFixed(
       }
     }
 
-    // Check Hazard Traps (Lava & Spikes damage GROUND units only; flyers ignore them!)
-    if (!f.isFlying && f.trapDamageCooldown <= 0) {
+    // Check Hazard Traps:
+    // - Volcanic Lava geysers erupt high into the air -> damage BOTH ground AND flying units!
+    // - Spike plates stay low to the ground -> damage GROUND units only (flyers ignore them).
+    if (f.trapDamageCooldown <= 0) {
       for (const trap of state.traps) {
         if (trap.state !== 'active') continue;
         if (trap.kind !== 'lava' && trap.kind !== 'spikes') continue;
+        if (trap.kind === 'spikes' && f.isFlying) continue;
         if (Math.hypot(f.x - trap.x, f.z - trap.z) < trap.radius + f.radius * 0.45) {
           const trapDmg = trap.kind === 'lava' ? 2.2 : 2.5;
           applyDamage(state, f, trapDmg, trap.kind === 'lava' ? '#ff6b00' : '#e2e8f0');
