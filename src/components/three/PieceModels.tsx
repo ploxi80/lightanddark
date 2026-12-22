@@ -188,6 +188,12 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
 
     const readyColor =
       side === 'light' ? LIGHT_CD_READY : side === 'dark' ? DARK_CD_READY : ELEM_CD_READY;
+    const aimChevronMat =
+      side === 'light'
+        ? rings.arenaAimChevronLightMat
+        : side === 'dark'
+        ? rings.arenaAimChevronDarkMat
+        : rings.arenaAimChevronElemMat;
 
     useFrame((state, delta) => {
       const t = state.clock.elapsedTime + animSeed;
@@ -382,7 +388,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
           />
         )}
 
-        {/* GPU Shader Combat Arena HP Ring (permanently above all floor traps, 0 React re-renders!) */}
+        {/* GPU Shader Combat Arena HP Ring & Ground Aiming Chevron (above floor traps, 0 re-renders!) */}
         {!showPedestal && hpMat && combatAnimRef && (
           <group ref={arenaHpGroupRef}>
             <mesh
@@ -398,6 +404,20 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
               material={hpMat}
               position={[0, 0.102, 0]}
               rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              renderOrder={9}
+              dispose={null}
+            />
+            <mesh
+              geometry={rings.arenaAimChevronBorderGeo}
+              material={rings.arenaAimChevronBorderMat}
+              position={[0, 0.098, 0]}
+              renderOrder={8}
+              dispose={null}
+            />
+            <mesh
+              geometry={rings.arenaAimChevronGeo}
+              material={aimChevronMat}
+              position={[0, 0.104, 0]}
               renderOrder={9}
               dispose={null}
             />

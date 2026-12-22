@@ -104,6 +104,12 @@ const ownedMaterials: THREE.Material[] = [];
 let sharedHpRingGeo: THREE.RingGeometry | null = null;
 let sharedArenaHpRingGeo: THREE.RingGeometry | null = null;
 let sharedArenaHpTrackMat: THREE.MeshBasicMaterial | null = null;
+let sharedArenaAimChevronGeo: THREE.BufferGeometry | null = null;
+let sharedArenaAimChevronBorderGeo: THREE.BufferGeometry | null = null;
+let sharedArenaAimChevronBorderMat: THREE.MeshBasicMaterial | null = null;
+let sharedArenaAimChevronLightMat: THREE.MeshBasicMaterial | null = null;
+let sharedArenaAimChevronDarkMat: THREE.MeshBasicMaterial | null = null;
+let sharedArenaAimChevronElemMat: THREE.MeshBasicMaterial | null = null;
 let sharedCdRingGeo: THREE.RingGeometry | null = null;
 let sharedSelectionRingGeo: THREE.RingGeometry | null = null;
 let sharedInvulnSphereGeo: THREE.SphereGeometry | null = null;
@@ -535,6 +541,41 @@ export function getPedestalPrototype(side: Side): PedestalPrototype {
 }
 
 /**
+ * Builds a flat 2-triangle aiming chevron directly in the XZ ground plane (y = 0, normal +Y)
+ * pointing forward along local +Z (matching fighter rotation.y = atan2(facingX, facingZ)).
+ */
+function createAimChevronGeometry(
+  baseZ: number,
+  notchZ: number,
+  tipZ: number,
+  halfWidth: number
+): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array([
+    // Left wing triangle: Tip -> Notch -> Left (CCW from +Y)
+    0, 0, tipZ,
+    0, 0, notchZ,
+    -halfWidth, 0, baseZ,
+    // Right wing triangle: Tip -> Right -> Notch (CCW from +Y)
+    0, 0, tipZ,
+    halfWidth, 0, baseZ,
+    0, 0, notchZ,
+  ]);
+  const normals = new Float32Array([
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
  * Shared cached radial progress rings & effect geometries (ZERO per-frame geometry allocation!).
  */
 export function getSharedRingGeometries() {
@@ -556,6 +597,58 @@ export function getSharedRingGeometries() {
     });
     ownedMaterials.push(sharedArenaHpTrackMat);
   }
+  if (!sharedArenaAimChevronBorderGeo) {
+    // Strictly outside outer HP ring (0.69) with >= 0.035 local clearance
+    sharedArenaAimChevronBorderGeo = createAimChevronGeometry(0.725, 0.785, 0.985, 0.175);
+    ownedGeometries.push(sharedArenaAimChevronBorderGeo);
+  }
+  if (!sharedArenaAimChevronGeo) {
+    sharedArenaAimChevronGeo = createAimChevronGeometry(0.745, 0.805, 0.955, 0.14);
+    ownedGeometries.push(sharedArenaAimChevronGeo);
+  }
+  if (!sharedArenaAimChevronBorderMat) {
+    sharedArenaAimChevronBorderMat = new THREE.MeshBasicMaterial({
+      color: '#0f172a',
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    ownedMaterials.push(sharedArenaAimChevronBorderMat);
+  }
+  if (!sharedArenaAimChevronLightMat) {
+    sharedArenaAimChevronLightMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    ownedMaterials.push(sharedArenaAimChevronLightMat);
+  }
+  if (!sharedArenaAimChevronDarkMat) {
+    sharedArenaAimChevronDarkMat = new THREE.MeshBasicMaterial({
+      color: '#fda4af',
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    ownedMaterials.push(sharedArenaAimChevronDarkMat);
+  }
+  if (!sharedArenaAimChevronElemMat) {
+    sharedArenaAimChevronElemMat = new THREE.MeshBasicMaterial({
+      color: '#7dd3fc',
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    ownedMaterials.push(sharedArenaAimChevronElemMat);
+  }
   if (!sharedCdRingGeo) {
     sharedCdRingGeo = new THREE.RingGeometry(0.48, 0.56, 28);
     ownedGeometries.push(sharedCdRingGeo);
@@ -568,6 +661,12 @@ export function getSharedRingGeometries() {
     hpRingGeo: sharedHpRingGeo,
     arenaHpRingGeo: sharedArenaHpRingGeo,
     arenaHpTrackMat: sharedArenaHpTrackMat,
+    arenaAimChevronGeo: sharedArenaAimChevronGeo,
+    arenaAimChevronBorderGeo: sharedArenaAimChevronBorderGeo,
+    arenaAimChevronBorderMat: sharedArenaAimChevronBorderMat,
+    arenaAimChevronLightMat: sharedArenaAimChevronLightMat,
+    arenaAimChevronDarkMat: sharedArenaAimChevronDarkMat,
+    arenaAimChevronElemMat: sharedArenaAimChevronElemMat,
     cdRingGeo: sharedCdRingGeo,
     selectionRingGeo: sharedSelectionRingGeo,
   };
@@ -749,6 +848,12 @@ export function disposePieceCache(): void {
   sharedHpRingGeo = null;
   sharedArenaHpRingGeo = null;
   sharedArenaHpTrackMat = null;
+  sharedArenaAimChevronGeo = null;
+  sharedArenaAimChevronBorderGeo = null;
+  sharedArenaAimChevronBorderMat = null;
+  sharedArenaAimChevronLightMat = null;
+  sharedArenaAimChevronDarkMat = null;
+  sharedArenaAimChevronElemMat = null;
   sharedCdRingGeo = null;
   sharedSelectionRingGeo = null;
   sharedInvulnSphereGeo = null;

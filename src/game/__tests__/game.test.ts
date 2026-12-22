@@ -18,8 +18,10 @@ import {
 } from '../../components/three/BoardScene';
 import { boardToWorld } from '../../components/three/BoardTile';
 import {
+  disposePieceCache,
   getPiecePrototype,
   getPedestalPrototype,
+  getSharedRingGeometries,
   MergedMeshEntry,
   PiecePrototype,
 } from '../../components/three/pieceGeometryCache';
@@ -79,7 +81,10 @@ import {
   SUMMON_APPROACH_MS,
 } from '../combatTransition';
 import { CombatSetup, PieceMoveAnimation } from '../types';
-import { SUPPORTED_2D_UNIT_IDS } from '../../components/twoD/unitArt2D';
+import {
+  computeFacingChevronLayout2D,
+  SUPPORTED_2D_UNIT_IDS,
+} from '../../components/twoD/unitArt2D';
 import {
   computeAiTurnDelayMs,
   computeTurnBannerDelayMs,
@@ -2738,5 +2743,72 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(rebuiltLight).not.toBe(light);
     expect(rebuiltDark.lavaCraterMeshes.length).toBe(dark.lavaCraterMeshes.length);
     expect(rebuiltLight.spikeBaseMeshes.length).toBe(light.spikeBaseMeshes.length);
+  });
+
+  it('positions 2D and 3D arena aiming chevrons strictly outside the outer fighter rings along forward aim', () => {
+    // 1. 2D Arena aiming chevron stays strictly outside HP & Cooldown rings across small, desktop, and retina radii
+    for (const r of [12, 22.3, 44.6]) {
+      const withBoth = computeFacingChevronLayout2D(r, true, true);
+      const hpOuterEdge = r * 1.32 + Math.max(2.5, r * 0.11) * 0.5;
+      expect(withBoth.outerRingEdge).toBeCloseTo(hpOuterEdge, 6);
+      expect(withBoth.baseX).toBeGreaterThan(withBoth.outerRingEdge + 1.5);
+      expect(withBoth.notchX).toBeGreaterThan(withBoth.baseX);
+      expect(withBoth.tipX).toBeGreaterThan(withBoth.notchX);
+      expect(withBoth.halfWidth).toBeGreaterThan(0);
+
+      // With only cooldown ring (no HP ring)
+      const cdOnly = computeFacingChevronLayout2D(r, false, true);
+      const cdOuterEdge = r * 1.18 + Math.max(2.5, r * 0.12) * 0.5;
+      expect(cdOnly.outerRingEdge).toBeCloseTo(cdOuterEdge, 6);
+      expect(cdOnly.baseX).toBeGreaterThan(cdOnly.outerRingEdge + 1.5);
+      expect(withBoth.baseX).toBeGreaterThan(cdOnly.baseX);
+    }
+
+    // 2. 3D Arena aiming chevron geometry lies flat in XZ (y=0), points strictly along +Z, and clears HP ring (outerR = 0.69)
+    const rings = getSharedRingGeometries();
+    rings.arenaHpRingGeo.computeBoundingBox();
+    const hpRingOuterR = rings.arenaHpRingGeo.boundingBox!.max.x;
+    expect(hpRingOuterR).toBeCloseTo(0.69, 2);
+
+    const checkChevronGeo = (geo: THREE.BufferGeometry) => {
+      const pos = geo.getAttribute('position');
+      const norm = geo.getAttribute('normal');
+      expect(pos.count).toBe(6);
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      let tipX = NaN;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        expect(y).toBe(0);
+        expect(z).toBeGreaterThan(hpRingOuterR + 0.02);
+        expect(norm.getX(i)).toBe(0);
+        expect(norm.getY(i)).toBe(1);
+        expect(norm.getZ(i)).toBe(0);
+        if (z < minZ) minZ = z;
+        if (z > maxZ) {
+          maxZ = z;
+          tipX = x;
+        }
+      }
+      expect(tipX).toBe(0);
+      expect(maxZ).toBeGreaterThan(minZ + 0.18);
+    };
+
+    checkChevronGeo(rings.arenaAimChevronBorderGeo);
+    checkChevronGeo(rings.arenaAimChevronGeo);
+
+    // Caching & clean disposal / rebuild
+    expect(getSharedRingGeometries().arenaAimChevronGeo).toBe(rings.arenaAimChevronGeo);
+    expect(rings.arenaAimChevronLightMat).toBeDefined();
+    expect(rings.arenaAimChevronDarkMat).toBeDefined();
+    expect(rings.arenaAimChevronElemMat).toBeDefined();
+
+    disposePieceCache();
+    const rebuiltRings = getSharedRingGeometries();
+    expect(rebuiltRings.arenaAimChevronGeo).not.toBe(rings.arenaAimChevronGeo);
+    expect(rebuiltRings.arenaAimChevronBorderGeo).not.toBe(rings.arenaAimChevronBorderGeo);
+    checkChevronGeo(rebuiltRings.arenaAimChevronGeo);
   });
 });

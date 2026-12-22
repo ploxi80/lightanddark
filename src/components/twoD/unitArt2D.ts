@@ -660,6 +660,39 @@ function drawUnitSilhouette(
   ctx.restore();
 }
 
+export interface FacingChevronLayout2D {
+  outerRingEdge: number;
+  baseX: number;
+  notchX: number;
+  tipX: number;
+  halfWidth: number;
+}
+
+/**
+ * Computes the 2D Combat Arena aiming chevron geometry positioned strictly outside
+ * the outermost active fighter ring (HP ring / Cooldown ring) with a clean visual gap.
+ */
+export function computeFacingChevronLayout2D(
+  r: number,
+  hasHpRing: boolean,
+  hasCooldownRing: boolean
+): FacingChevronLayout2D {
+  const outerRingEdge = hasHpRing
+    ? r * 1.32 + Math.max(2.5, r * 0.11) * 0.5
+    : hasCooldownRing
+    ? r * 1.18 + Math.max(2.5, r * 0.12) * 0.5
+    : r;
+  const gap = Math.max(1.8, r * 0.065);
+  const baseX = outerRingEdge + gap;
+  return {
+    outerRingEdge,
+    baseX,
+    notchX: baseX + r * 0.09,
+    tipX: baseX + r * 0.36,
+    halfWidth: r * 0.24,
+  };
+}
+
 /**
  * Renders a complete noble modern-fantasy 2D unit medallion at (cx, cy) with radius `r`.
  * Shared between Board 2D tokens (cached retina data URLs) and Combat Arena 2D fighters (live 60fps).
@@ -747,18 +780,27 @@ export function drawUnitToken2D(
     ctx.stroke();
   }
 
-  // Directional aiming chevron in Combat Arena
-  if (opts.showFacingChevron && opts.facingAngle !== undefined) {
+  // Directional aiming chevron in Combat Arena (strictly outside HP & cooldown rings)
+  if (opts.showFacingChevron && opts.facingAngle !== undefined && !opts.defeated) {
+    const chev = computeFacingChevronLayout2D(
+      r,
+      opts.hpRatio !== undefined,
+      opts.cooldownRatio !== undefined
+    );
     ctx.save();
     ctx.rotate(opts.facingAngle);
-    ctx.fillStyle = pal.rimLight;
     ctx.beginPath();
-    ctx.moveTo(r * 1.36, 0);
-    ctx.lineTo(r * 1.02, -r * 0.24);
-    ctx.lineTo(r * 1.08, 0);
-    ctx.lineTo(r * 1.02, r * 0.24);
+    ctx.moveTo(chev.tipX, 0);
+    ctx.lineTo(chev.baseX, -chev.halfWidth);
+    ctx.lineTo(chev.notchX, 0);
+    ctx.lineTo(chev.baseX, chev.halfWidth);
     ctx.closePath();
+    ctx.fillStyle = pal.rimLight;
     ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.lineWidth = Math.max(1.2, r * 0.045);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
     ctx.restore();
   }
 
