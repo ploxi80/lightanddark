@@ -30,6 +30,7 @@ export const Board2DView: React.FC = () => {
   const moveAnimation = useArchonStore((s) => s.moveAnimation);
   const combatSetup = useArchonStore((s) => s.combatSetup);
   const combatTransition = useArchonStore((s) => s.combatTransition);
+  const twoDArtStyle = useArchonStore((s) => s.twoDArtStyle);
   const selectTile = useArchonStore((s) => s.selectTile);
   const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
 
@@ -510,10 +511,20 @@ export const Board2DView: React.FC = () => {
                   className="absolute flex items-center justify-center z-30 animate-pulse"
                 >
                   <img
-                    src={getUnitTokenDataUrl(combatSetup.attacker.unitId, 'elemental', false)}
+                    src={getUnitTokenDataUrl(
+                      combatSetup.attacker.unitId,
+                      'elemental',
+                      false,
+                      twoDArtStyle,
+                      combatSetup.attacker.originalFaction === 'dark'
+                    )}
                     alt={combatSetup.attacker.unitId}
                     draggable={false}
-                    className="w-[84%] h-[84%] object-contain drop-shadow-[0_0_14px_rgba(56,189,248,0.95)]"
+                    className={
+                      twoDArtStyle === 'figures'
+                        ? 'w-[92%] h-[92%] object-contain drop-shadow-[0_0_14px_rgba(56,189,248,0.95)]'
+                        : 'w-[84%] h-[84%] object-contain drop-shadow-[0_0_14px_rgba(56,189,248,0.95)]'
+                    }
                   />
                 </div>
               )}
@@ -530,7 +541,13 @@ export const Board2DView: React.FC = () => {
               const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
               const hpRatio = Math.max(0, Math.min(1, hp.startHp / Math.max(1, hp.maxHp)));
               const isSelected = piece.id === selectedPieceId;
-              const tokenUrl = getUnitTokenDataUrl(piece.unitId, piece.faction, piece.imprisoned);
+              const tokenUrl = getUnitTokenDataUrl(
+                piece.unitId,
+                piece.faction,
+                piece.imprisoned,
+                twoDArtStyle,
+                piece.faction === 'dark'
+              );
 
               const hpColor =
                 hpRatio > 0.6
@@ -563,7 +580,11 @@ export const Board2DView: React.FC = () => {
                     src={tokenUrl}
                     alt={piece.unitId}
                     draggable={false}
-                    className="w-[82%] h-[82%] object-contain"
+                    className={
+                      twoDArtStyle === 'figures'
+                        ? 'w-[90%] h-[90%] object-contain'
+                        : 'w-[82%] h-[82%] object-contain'
+                    }
                     style={{
                       filter: isSelected
                         ? 'drop-shadow(0 0 10px rgba(250, 204, 21, 0.95))'

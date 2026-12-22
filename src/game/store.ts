@@ -24,6 +24,7 @@ import {
   SpellId,
   SpellTargetState,
   TurnBannerSource,
+  TwoDArtStyle,
   VictoryState,
 } from './types';
 import { createInitialPieces, getOppositeFaction, getUnitDef } from './units';
@@ -53,6 +54,7 @@ import { DEFAULT_SOUND_VOLUME } from '../audio/sound';
 const GAMEPAD_SETTINGS_KEY = 'archon_gamepad_settings_v1';
 const AUDIO_SETTINGS_KEY = 'archon_audio_settings_v1';
 const RENDER_MODE_KEY = 'archon_render_mode_v1';
+const TWO_D_ART_STYLE_KEY = 'archon_2d_art_style_v1';
 const SUDDEN_DEATH_KEY = 'archon_sudden_death_v1';
 const AIM_MODE_KEY = 'archon_aim_mode_v1';
 
@@ -117,6 +119,28 @@ function saveRenderMode(mode: RenderMode): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(RENDER_MODE_KEY, mode);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadTwoDArtStyle(): TwoDArtStyle {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(TWO_D_ART_STYLE_KEY);
+      if (raw === 'figures' || raw === 'noble') return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'figures';
+}
+
+function saveTwoDArtStyle(style: TwoDArtStyle): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(TWO_D_ART_STYLE_KEY, style);
     }
   } catch {
     // ignore storage errors
@@ -224,6 +248,7 @@ export interface ArchonStore {
   difficulty: Difficulty;
   graphicsQuality: GraphicsQuality;
   renderMode: RenderMode;
+  twoDArtStyle: TwoDArtStyle;
   muted: boolean;
   musicVolume: number;
   soundVolume: number;
@@ -296,6 +321,7 @@ export interface ArchonStore {
   setDifficulty: (difficulty: Difficulty) => void;
   setGraphicsQuality: (quality: GraphicsQuality) => void;
   setRenderMode: (mode: RenderMode) => void;
+  setTwoDArtStyle: (style: TwoDArtStyle) => void;
   toggleMute: () => void;
   setMusicVolume: (volume: number) => void;
   setSoundVolume: (volume: number) => void;
@@ -540,6 +566,7 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     difficulty: 'medium',
     graphicsQuality: 'high',
     renderMode: loadRenderMode(),
+    twoDArtStyle: loadTwoDArtStyle(),
     muted: false,
     musicVolume: initialAudioSettings.musicVolume,
     soundVolume: initialAudioSettings.soundVolume,
@@ -724,6 +751,11 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       set(() => {
         saveRenderMode(renderMode);
         return { renderMode };
+      }),
+    setTwoDArtStyle: (twoDArtStyle) =>
+      set(() => {
+        saveTwoDArtStyle(twoDArtStyle);
+        return { twoDArtStyle };
       }),
     toggleMute: () => set((s) => ({ muted: !s.muted })),
     setMusicVolume: (val) =>

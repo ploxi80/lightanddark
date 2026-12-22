@@ -11,6 +11,7 @@ export const GameOptionsModal: React.FC<GameOptionsModalProps> = ({ connectedGam
   const setGameOptionsOpen = useArchonStore((s) => s.setGameOptionsOpen);
 
   const renderMode = useArchonStore((s) => s.renderMode);
+  const twoDArtStyle = useArchonStore((s) => s.twoDArtStyle);
   const difficulty = useArchonStore((s) => s.difficulty);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const arenaMode = useArchonStore((s) => s.arenaMode);
@@ -18,6 +19,7 @@ export const GameOptionsModal: React.FC<GameOptionsModalProps> = ({ connectedGam
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
 
   const setRenderMode = useArchonStore((s) => s.setRenderMode);
+  const setTwoDArtStyle = useArchonStore((s) => s.setTwoDArtStyle);
   const setDifficulty = useArchonStore((s) => s.setDifficulty);
   const setGraphicsQuality = useArchonStore((s) => s.setGraphicsQuality);
   const setArenaMode = useArchonStore((s) => s.setArenaMode);
@@ -156,6 +158,43 @@ export const GameOptionsModal: React.FC<GameOptionsModalProps> = ({ connectedGam
                   }`}
                 >
                   Performance (1x DPR)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 2D Figure Style (only relevant in 2D mode) */}
+          {renderMode === '2d' && (
+            <div>
+              <label className="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-2">
+                2D-Figuren-Stil
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  onClick={() => setTwoDArtStyle('figures')}
+                  className={`text-left p-3 rounded-xl border transition ${
+                    twoDArtStyle === 'figures'
+                      ? 'bg-sky-500/25 border-sky-300 text-sky-100'
+                      : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="font-display font-bold text-xs">2D-Figuren (Standard)</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Illustrierte Fantasy-Charaktere auf Brett &amp; Arena
+                  </div>
+                </button>
+                <button
+                  onClick={() => setTwoDArtStyle('noble')}
+                  className={`text-left p-3 rounded-xl border transition ${
+                    twoDArtStyle === 'noble'
+                      ? 'bg-amber-500/25 border-amber-300 text-amber-100'
+                      : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="font-display font-bold text-xs">Edel 2D</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    Klassische runde Wappen-Medaillons in Gold &amp; Silber
+                  </div>
                 </button>
               </div>
             </div>

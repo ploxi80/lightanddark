@@ -129,10 +129,18 @@ interface Medallion2DProps {
 }
 
 const LevitatingMedallion2D: React.FC<Medallion2DProps> = ({ participant, align, isClash }) => {
+  const twoDArtStyle = useArchonStore((s) => s.twoDArtStyle);
   const accent = getSideAccent(participant.side);
   const tokenUrl = useMemo(
-    () => getUnitTokenDataUrl(participant.unitId, participant.side, false),
-    [participant.unitId, participant.side]
+    () =>
+      getUnitTokenDataUrl(
+        participant.unitId,
+        participant.side,
+        false,
+        twoDArtStyle,
+        align === 'right'
+      ),
+    [participant.unitId, participant.side, twoDArtStyle, align]
   );
 
   return (

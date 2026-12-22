@@ -17,6 +17,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
   const suddenDeathEnabled = useArchonStore((s) => s.suddenDeathEnabled);
   const difficulty = useArchonStore((s) => s.difficulty);
   const renderMode = useArchonStore((s) => s.renderMode);
+  const twoDArtStyle = useArchonStore((s) => s.twoDArtStyle);
   const canResumeGame = useArchonStore((s) => s.canResumeGame);
   const resumePhase = useArchonStore((s) => s.resumePhase);
   const cycleTurn = useArchonStore((s) => s.cycleTurn);
@@ -42,7 +43,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({ connectedGamepads }) => {
 
   const diffLabel =
     difficulty === 'easy' ? 'Novize' : difficulty === 'medium' ? 'Taktiker' : 'Erzmagier';
-  const viewLabel = renderMode === '3d' ? '3D-Diorama' : '2D-Fantasy';
+  const viewLabel =
+    renderMode === '3d'
+      ? '3D-Diorama'
+      : twoDArtStyle === 'noble'
+      ? 'Edel 2D'
+      : '2D-Figuren';
   const arenaLabel = arenaMode === 'enhanced' ? 'Enhanced Arena' : 'Classic Arena';
   const suddenDeathLabel = suddenDeathEnabled ? 'Sudden Death: Ein' : 'Sudden Death: Aus';
   const aimLabel = aimMode === 'eight_way' ? '8-Wege-Schuss' : '360° Zielen';

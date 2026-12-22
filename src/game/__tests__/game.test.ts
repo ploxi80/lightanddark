@@ -103,8 +103,13 @@ import {
 import { CombatSetup, PieceMoveAnimation } from '../types';
 import {
   computeFacingChevronLayout2D,
+  drawUnitToken2D,
   SUPPORTED_2D_UNIT_IDS,
 } from '../../components/twoD/unitArt2D';
+import {
+  drawUnitFigure2D,
+  getFigurePalette,
+} from '../../components/twoD/unitFigures2D';
 import {
   computeAiTurnDelayMs,
   computeTurnBannerDelayMs,
@@ -3094,5 +3099,101 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     const cancel = scheduleArenaCacheWarmup(null, 'high');
     expect(typeof cancel).toBe('function');
     expect(() => cancel()).not.toThrow();
+  });
+
+  it('defaults 2D art style to illustrated figures, supports toggling Edel 2D, and renders all 20 2D figures including Dark Shapeshifter mimicry', () => {
+    // 1. Default store value is 'figures' and toggles cleanly to 'noble' ("Edel 2D") and back
+    const store = useArchonStore.getState();
+    expect(store.twoDArtStyle).toBe('figures');
+    store.setTwoDArtStyle('noble');
+    expect(useArchonStore.getState().twoDArtStyle).toBe('noble');
+    store.setTwoDArtStyle('figures');
+    expect(useArchonStore.getState().twoDArtStyle).toBe('figures');
+
+    // 2. Build a lightweight mock Canvas2D context to verify every draw call across all 20 units
+    let drawOpCount = 0;
+    const mockGrad = { addColorStop: () => {} };
+    const mockCtx = {
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      rotate: () => {},
+      scale: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      quadraticCurveTo: () => {},
+      bezierCurveTo: () => {},
+      arc: () => {},
+      ellipse: () => {},
+      rect: () => {},
+      fillRect: () => {
+        drawOpCount += 1;
+      },
+      fill: () => {
+        drawOpCount += 1;
+      },
+      stroke: () => {
+        drawOpCount += 1;
+      },
+      createRadialGradient: () => mockGrad,
+      createLinearGradient: () => mockGrad,
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'round',
+      lineCap: 'round',
+      globalAlpha: 1,
+    } as unknown as CanvasRenderingContext2D;
+
+    expect(SUPPORTED_2D_UNIT_IDS).toHaveLength(20);
+
+    for (const unitId of SUPPORTED_2D_UNIT_IDS) {
+      const side = getUnitDef(unitId).side;
+      const normalPal = getFigurePalette(unitId, side, false, false);
+      const mimicPal = getFigurePalette(unitId, side, true, false);
+      expect(normalPal.isDarkMimic).toBe(false);
+      expect(mimicPal.isDarkMimic).toBe(true);
+      expect(mimicPal.primary).toBe('#2e103d');
+
+      // Direct figure render (normal + flipped + mimicShimmer + hitFlash)
+      expect(() =>
+        drawUnitFigure2D(mockCtx, unitId, side, 48, {
+          flipX: side === 'dark',
+          timeSec: 1.25,
+          animateIdle: true,
+        })
+      ).not.toThrow();
+
+      // Full token render in both 'figures' (default) and 'noble' ("Edel 2D") modes
+      expect(() =>
+        drawUnitToken2D(mockCtx, unitId, side, 64, 64, 48, {
+          artStyle: 'figures',
+          flipX: true,
+          facingAngle: Math.PI * 0.75,
+          showFacingChevron: true,
+          hpRatio: 0.72,
+          cooldownRatio: 0.25,
+          mimicShimmer: side !== 'dark',
+          imprisoned: unitId === 'knight',
+          timeSec: 2.0,
+        })
+      ).not.toThrow();
+
+      expect(() =>
+        drawUnitToken2D(mockCtx, unitId, side, 64, 64, 48, {
+          artStyle: 'noble',
+          facingAngle: 0.4,
+          showFacingChevron: true,
+          hpRatio: 0.9,
+          cooldownRatio: 0,
+          hitFlash: unitId === 'dragon',
+          timeSec: 2.0,
+        })
+      ).not.toThrow();
+    }
+
+    expect(drawOpCount).toBeGreaterThan(200);
   });
 });

@@ -16,6 +16,7 @@ export type AimMode = 'free' | 'eight_way';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type GraphicsQuality = 'high' | 'performance';
 export type RenderMode = '3d' | '2d';
+export type TwoDArtStyle = 'figures' | 'noble';
 export type CameraPreset = 'light' | 'dark' | 'top';
 
 export type TileType = 'light' | 'dark' | 'shifting';

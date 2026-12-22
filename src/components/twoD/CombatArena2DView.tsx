@@ -1806,10 +1806,12 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
         }
 
         // 8. Fighters (Attacker & Defender) + Post-Portal Arrival Light Beams, HP Ring & Defeated KO Token
+        const activeArtStyle = useArchonStore.getState().twoDArtStyle;
         for (const f of [sim.attacker, sim.defender]) {
           const fx = toX(f.x);
           const fy = toY(f.z);
           const fr = f.radius * scale * 1.06;
+          const flipX = f.facingX < -0.1;
 
           if (f.hp <= 0) {
             // Keep defeated unit visibly downed/faded during the 1.5s victory banner window (3D parity!)
@@ -1820,6 +1822,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             drawUnitToken2D(ctx, f.effectiveUnitId, f.side, 0, 0, fr * 0.92, {
               defeated: true,
               timeSec: tSec,
+              artStyle: activeArtStyle,
+              flipX,
             });
             ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
             ctx.lineWidth = Math.max(2, scale * 0.09);
@@ -1911,6 +1915,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
               hitFlash: false,
               mimicShimmer: f.isShapeshifter,
               timeSec: tSec,
+              artStyle: activeArtStyle,
+              flipX,
             });
             ctx.restore();
             continue;
@@ -1927,6 +1933,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             hpRatio: Math.max(0, f.hp / Math.max(1, f.maxHp)),
             cooldownRatio: Math.max(0, Math.min(1, f.cooldown / f.cooldownDuration)),
             timeSec: tSec,
+            artStyle: activeArtStyle,
+            flipX,
           });
           ctx.restore();
         }

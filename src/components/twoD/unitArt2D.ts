@@ -1,4 +1,5 @@
-import { Side, UnitTypeId } from '../../game/types';
+import { Side, TwoDArtStyle, UnitTypeId } from '../../game/types';
+import { drawUnitFigure2D } from './unitFigures2D';
 
 export interface UnitTokenDrawOptions {
   facingAngle?: number; // radians (used in Combat Arena to orient directional chevron)
@@ -12,6 +13,8 @@ export interface UnitTokenDrawOptions {
   selected?: boolean;
   imprisoned?: boolean;
   timeSec?: number;
+  artStyle?: TwoDArtStyle;
+  flipX?: boolean;
 }
 
 export const SUPPORTED_2D_UNIT_IDS: readonly UnitTypeId[] = [
@@ -705,7 +708,9 @@ export function computeFacingChevronLayout2D(
 }
 
 /**
- * Renders a complete noble modern-fantasy 2D unit medallion at (cx, cy) with radius `r`.
+ * Renders a 2D unit at (cx, cy) with radius `r`.
+ * Supports both the default illustrated 2D fantasy figures (`artStyle: 'figures'`)
+ * and the classic noble medallion crests (`artStyle: 'noble'`, "Edel 2D").
  * Shared between Board 2D tokens (cached retina data URLs) and Combat Arena 2D fighters (live 60fps).
  */
 export function drawUnitToken2D(
@@ -717,6 +722,7 @@ export function drawUnitToken2D(
   r: number,
   opts: UnitTokenDrawOptions = {}
 ): void {
+  const artStyle: TwoDArtStyle = opts.artStyle ?? 'figures';
   const pal = getPalette(unitId, side, opts.mimicShimmer);
   const t = opts.timeSec ?? 0;
 
@@ -725,7 +731,11 @@ export function drawUnitToken2D(
 
   // Soft drop shadow
   ctx.beginPath();
-  ctx.arc(0, r * 0.1, r * 1.04, 0, Math.PI * 2);
+  if (artStyle === 'figures') {
+    ctx.ellipse(0, r * 0.74, r * 0.76, r * 0.24, 0, 0, Math.PI * 2);
+  } else {
+    ctx.arc(0, r * 0.1, r * 1.04, 0, Math.PI * 2);
+  }
   ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
   ctx.fill();
 
@@ -815,44 +825,55 @@ export function drawUnitToken2D(
     ctx.restore();
   }
 
-  // Ornate medallion background disc
-  const bg = ctx.createRadialGradient(-r * 0.24, -r * 0.28, r * 0.08, 0, 0, r);
-  bg.addColorStop(0, opts.hitFlash ? '#ffffff' : pal.bgInner);
-  bg.addColorStop(1, opts.hitFlash ? '#fca5a5' : pal.bgOuter);
-  ctx.fillStyle = bg;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
-  ctx.fill();
+  if (artStyle === 'figures') {
+    drawUnitFigure2D(ctx, unitId, side, r * 1.04, {
+      flipX: opts.flipX,
+      hitFlash: opts.hitFlash,
+      mimicShimmer: opts.mimicShimmer,
+      defeated: opts.defeated,
+      timeSec: t,
+      animateIdle: opts.hpRatio !== undefined || opts.cooldownRatio !== undefined,
+    });
+  } else {
+    // Ornate medallion background disc ("Edel 2D")
+    const bg = ctx.createRadialGradient(-r * 0.24, -r * 0.28, r * 0.08, 0, 0, r);
+    bg.addColorStop(0, opts.hitFlash ? '#ffffff' : pal.bgInner);
+    bg.addColorStop(1, opts.hitFlash ? '#fca5a5' : pal.bgOuter);
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Metallic beveled double rim
-  const rimGrad = ctx.createLinearGradient(-r, -r, r, r);
-  rimGrad.addColorStop(0, pal.rimLight);
-  rimGrad.addColorStop(0.5, pal.iconAccent);
-  rimGrad.addColorStop(1, pal.rimDark);
-  ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = Math.max(2, r * 0.13);
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
-  ctx.stroke();
+    // Metallic beveled double rim
+    const rimGrad = ctx.createLinearGradient(-r, -r, r, r);
+    rimGrad.addColorStop(0, pal.rimLight);
+    rimGrad.addColorStop(0.5, pal.iconAccent);
+    rimGrad.addColorStop(1, pal.rimDark);
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = Math.max(2, r * 0.13);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+    ctx.stroke();
 
-  // Inner filigree hairline ring
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.lineWidth = Math.max(1, r * 0.035);
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
-  ctx.stroke();
+    // Inner filigree hairline ring
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = Math.max(1, r * 0.035);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
 
-  // Bespoke unit silhouette crest
-  drawUnitSilhouette(ctx, unitId, r * 0.86, pal.iconPrimary, pal.iconAccent);
+    // Bespoke unit silhouette crest
+    drawUnitSilhouette(ctx, unitId, r * 0.86, pal.iconPrimary, pal.iconAccent);
 
-  // Subtle top glass specular highlight
-  const spec = ctx.createLinearGradient(0, -r * 0.85, 0, 0);
-  spec.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
-  spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = spec;
-  ctx.beginPath();
-  ctx.ellipse(0, -r * 0.36, r * 0.62, r * 0.34, 0, 0, Math.PI * 2);
-  ctx.fill();
+    // Subtle top glass specular highlight
+    const spec = ctx.createLinearGradient(0, -r * 0.85, 0, 0);
+    spec.addColorStop(0, 'rgba(255, 255, 255, 0.18)');
+    spec.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = spec;
+    ctx.beginPath();
+    ctx.ellipse(0, -r * 0.36, r * 0.62, r * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Imprisoned crystalline ice cage overlay
   if (opts.imprisoned) {
@@ -877,15 +898,19 @@ export function drawUnitToken2D(
 const tokenDataUrlCache = new Map<string, string>();
 
 /**
- * Generates and caches a crisp 128x128 retina PNG data URL for any (unitId, side, imprisoned)
- * combination so Board2DView renders all 36 pieces with zero per-frame canvas overhead.
+ * Generates and caches a crisp 128x128 retina PNG data URL for any
+ * (artStyle, unitId, side, imprisoned, flipX) combination so Board2DView
+ * renders all 36 pieces with zero per-frame canvas overhead.
  */
 export function getUnitTokenDataUrl(
   unitId: UnitTypeId,
   side: Side,
-  imprisoned = false
+  imprisoned = false,
+  artStyle: TwoDArtStyle = 'figures',
+  flipX = false
 ): string {
-  const key = `${unitId}_${side}_${imprisoned ? '1' : '0'}`;
+  const effectiveFlip = artStyle === 'figures' ? flipX : false;
+  const key = `${artStyle}_${unitId}_${side}_${imprisoned ? '1' : '0'}_${effectiveFlip ? 'L' : 'R'}`;
   const cached = tokenDataUrlCache.get(key);
   if (cached) return cached;
 
@@ -897,7 +922,13 @@ export function getUnitTokenDataUrl(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  drawUnitToken2D(ctx, unitId, side, size / 2, size / 2, size * 0.43, { imprisoned });
+  const centerY = artStyle === 'figures' ? size * 0.53 : size / 2;
+  const radius = artStyle === 'figures' ? size * 0.44 : size * 0.43;
+  drawUnitToken2D(ctx, unitId, side, size / 2, centerY, radius, {
+    imprisoned,
+    artStyle,
+    flipX: effectiveFlip,
+  });
   const url = canvas.toDataURL('image/png');
   tokenDataUrlCache.set(key, url);
   return url;

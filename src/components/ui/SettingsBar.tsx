@@ -9,10 +9,12 @@ export const SettingsBar: React.FC = () => {
   const muted = useArchonStore((s) => s.muted);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const renderMode = useArchonStore((s) => s.renderMode);
+  const twoDArtStyle = useArchonStore((s) => s.twoDArtStyle);
   const cameraPreset = useArchonStore((s) => s.cameraPreset);
   const toggleMute = useArchonStore((s) => s.toggleMute);
   const setGraphicsQuality = useArchonStore((s) => s.setGraphicsQuality);
   const setRenderMode = useArchonStore((s) => s.setRenderMode);
+  const setTwoDArtStyle = useArchonStore((s) => s.setTwoDArtStyle);
   const setCameraPreset = useArchonStore((s) => s.setCameraPreset);
   const setRulesOpen = useArchonStore((s) => s.setRulesOpen);
   const setSettingsOpen = useArchonStore((s) => s.setSettingsOpen);
@@ -73,6 +75,26 @@ export const SettingsBar: React.FC = () => {
           className="px-2 py-1 rounded-md text-slate-200 hover:bg-white/10 border border-white/10 transition"
         >
           {graphicsQuality === 'high' ? 'Grafik: Hoch' : 'Grafik: Perf.'}
+        </button>
+      )}
+
+      {renderMode === '2d' && (
+        <button
+          onClick={() =>
+            setTwoDArtStyle(twoDArtStyle === 'figures' ? 'noble' : 'figures')
+          }
+          title={
+            twoDArtStyle === 'figures'
+              ? 'Auf Edel 2D (Medaillons) umschalten'
+              : 'Auf 2D-Figuren (Standard) umschalten'
+          }
+          className={`px-2 py-1 rounded-md font-medium border transition ${
+            twoDArtStyle === 'noble'
+              ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+              : 'border-sky-400/35 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25'
+          }`}
+        >
+          {twoDArtStyle === 'noble' ? 'Edel 2D' : '2D-Figuren'}
         </button>
       )}
 
