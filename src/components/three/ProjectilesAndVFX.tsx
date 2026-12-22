@@ -1,8 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CombatState, ProjectileVisualKind } from '../../game/combatSim';
+import {
+  CombatState,
+  ProjectileVisualKind,
+  samplePhoenixFireball,
+} from '../../game/combatSim';
 import { getProjectilePrototype } from './arenaGeometryCache';
+import { getSuddenDeathLavaTexture } from './textures';
 
 interface ProjectilesAndVFXProps {
   combatRef: React.MutableRefObject<CombatState>;
@@ -17,8 +22,66 @@ interface ActiveProjMeta {
 }
 
 const MAX_AOE = 4;
+const MAX_PHOENIX_FIREBALLS = 2;
 const MAX_SLASHES = 4;
 const MAX_SPARKS = 80;
+
+const PHOENIX_FIREBALL_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uIntensity;
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vUv = uv;
+    float boil =
+      sin(position.x * 5.2 + uTime * 9.0) *
+      cos(position.y * 5.8 - uTime * 8.2) *
+      sin(position.z * 5.2 + uTime * 7.6);
+    vec3 displaced = position + normal * (boil * 0.048 * uIntensity);
+    vec4 wp = modelMatrix * vec4(displaced, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const PHOENIX_FIREBALL_FRAG = /* glsl */ `
+  uniform sampler2D uLavaTex;
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uFlash;
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float ndv = abs(dot(normalize(vWorldNormal), viewDir));
+    float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.55);
+
+    vec2 uv1 = vUv * vec2(2.4, 1.8) + vec2(uTime * 0.24, -uTime * 0.42);
+    vec2 uv2 = vUv * vec2(3.6, 2.5) + vec2(-uTime * 0.31, -uTime * 0.56);
+    float n1 = texture2D(uLavaTex, uv1).r;
+    float n2 = texture2D(uLavaTex, uv2).g;
+    float plasma = clamp(n1 * 0.58 + n2 * 0.52, 0.0, 1.0);
+
+    vec3 colCrimson = vec3(0.86, 0.14, 0.03);
+    vec3 colOrange  = vec3(1.00, 0.42, 0.04);
+    vec3 colGold    = vec3(1.00, 0.86, 0.28);
+    vec3 colWhite   = vec3(1.00, 0.98, 0.86);
+
+    float heat = clamp(plasma * 0.72 + fresnel * 0.52 + uFlash * 0.45, 0.0, 1.0);
+    vec3 fireCol = mix(colCrimson, colOrange, smoothstep(0.08, 0.42, heat));
+    fireCol = mix(fireCol, colGold, smoothstep(0.40, 0.74, heat));
+    fireCol = mix(fireCol, colWhite, smoothstep(0.74, 0.98, heat));
+
+    float floorFade = smoothstep(-0.04, 0.24, vWorldPos.y);
+    float alpha = (0.44 + plasma * 0.22 + fresnel * 0.44 + uFlash * 0.22) * floorFade * uIntensity;
+    gl_FragColor = vec4(fireCol, clamp(alpha, 0.0, 0.96));
+  }
+`;
 
 /**
  * Renders a cached, pre-merged 3D projectile prototype (ZERO allocations on spawn, dispose={null}).
@@ -58,18 +121,47 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
   const aoeInnerRingMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const aoeDomeMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
 
+  const phoenixGroupRefs = useRef<Array<THREE.Group | null>>([]);
+  const phoenixOuterMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const phoenixCoreMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const phoenixCoronaMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const phoenixGroundRimRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const phoenixCoreMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+  const phoenixCoronaMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+  const phoenixGroundRimMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+
   const slashRefs = useRef<Array<THREE.Mesh | null>>([]);
   const slashMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
 
   const sparkInstancedRef = useRef<THREE.InstancedMesh>(null);
   const dummyObj = useMemo(() => new THREE.Object3D(), []);
   const tmpColor = useMemo(() => new THREE.Color(), []);
+  const lavaTex = useMemo(() => getSuddenDeathLavaTexture(), []);
 
-  // Shared VFX geometries (disposed cleanly on combat unmount)
+  // Shared VFX geometries & Phoenix fireball shader materials (disposed cleanly on combat unmount)
   const sharedGeos = useMemo(() => {
     const aoeOuterRing = new THREE.RingGeometry(0.74, 1.0, 32);
     const aoeInnerRing = new THREE.RingGeometry(0.42, 0.56, 28);
     const aoeDome = new THREE.SphereGeometry(0.92, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+    const phoenixOuterSphere = new THREE.SphereGeometry(1, 32, 22);
+    const phoenixCoreSphere = new THREE.SphereGeometry(0.48, 20, 14);
+    const phoenixCoronaSphere = new THREE.SphereGeometry(1.06, 24, 16);
+    const phoenixGroundRim = new THREE.RingGeometry(0.91, 1.0, 36);
+    const phoenixOuterMats = Array.from({ length: MAX_PHOENIX_FIREBALLS }, () =>
+      new THREE.ShaderMaterial({
+        vertexShader: PHOENIX_FIREBALL_VERT,
+        fragmentShader: PHOENIX_FIREBALL_FRAG,
+        uniforms: {
+          uLavaTex: { value: lavaTex },
+          uTime: { value: 0 },
+          uIntensity: { value: 1 },
+          uFlash: { value: 0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      })
+    );
     const slashArc = new THREE.RingGeometry(0.82, 1.82, 22, 1, -Math.PI * 0.48, Math.PI * 0.96);
     const sparkGeo = new THREE.OctahedronGeometry(0.6, 0);
     const sparkMat = new THREE.MeshBasicMaterial({
@@ -78,8 +170,20 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       opacity: 0.9,
       depthWrite: false,
     });
-    return { aoeOuterRing, aoeInnerRing, aoeDome, slashArc, sparkGeo, sparkMat };
-  }, []);
+    return {
+      aoeOuterRing,
+      aoeInnerRing,
+      aoeDome,
+      phoenixOuterSphere,
+      phoenixCoreSphere,
+      phoenixCoronaSphere,
+      phoenixGroundRim,
+      phoenixOuterMats,
+      slashArc,
+      sparkGeo,
+      sparkMat,
+    };
+  }, [lavaTex]);
 
   // Pre-seed instanceColor on mount so USE_INSTANCING_COLOR compiles during the portal veil hold (no first-hit hitch!)
   useEffect(() => {
@@ -97,6 +201,11 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       sharedGeos.aoeOuterRing.dispose();
       sharedGeos.aoeInnerRing.dispose();
       sharedGeos.aoeDome.dispose();
+      sharedGeos.phoenixOuterSphere.dispose();
+      sharedGeos.phoenixCoreSphere.dispose();
+      sharedGeos.phoenixCoronaSphere.dispose();
+      sharedGeos.phoenixGroundRim.dispose();
+      sharedGeos.phoenixOuterMats.forEach((m) => m.dispose());
       sharedGeos.slashArc.dispose();
       sharedGeos.sparkGeo.dispose();
       sharedGeos.sparkMat.dispose();
@@ -167,34 +276,107 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
       }
     }
 
-    // 2. Multi-Layered AoE Rings
-    for (let i = 0; i < MAX_AOE; i++) {
-      const grp = aoeGroupRefs.current[i];
-      if (!grp) continue;
+    // 2. Multi-Layered Banshee Sonic Rings + Authentic Volumetric Phoenix Fireballs
+    let bansheeSlot = 0;
+    let phoenixSlot = 0;
+
+    for (let i = 0; i < sim.aoeRings.length; i++) {
       const ring = sim.aoeRings[i];
-      if (!ring) {
-        grp.visible = false;
+
+      if (ring.kind === 'phoenix') {
+        if (phoenixSlot >= MAX_PHOENIX_FIREBALLS) continue;
+        const slot = phoenixSlot++;
+        const grp = phoenixGroupRefs.current[slot];
+        if (!grp) continue;
+
+        const sample = samplePhoenixFireball(ring.elapsed, ring.duration, ring.radius);
+        const r = Math.max(0.25, sample.fireballRadius);
+        const vertR = Math.min(r * 0.56, 2.05);
+        const centerY = Math.min(r * 0.42, 1.32);
+
+        grp.visible = true;
+        grp.position.set(ring.x, 0, ring.z);
+
+        const outerMat = sharedGeos.phoenixOuterMats[slot];
+        outerMat.uniforms.uTime.value = t;
+        outerMat.uniforms.uIntensity.value = sample.fireballIntensity;
+        outerMat.uniforms.uFlash.value = sample.morphFlash;
+
+        const outerMesh = phoenixOuterMeshRefs.current[slot];
+        if (outerMesh) {
+          outerMesh.position.set(0, centerY, 0);
+          outerMesh.scale.set(r, vertR, r);
+          outerMesh.rotation.y = t * 1.45;
+        }
+
+        const coreMesh = phoenixCoreMeshRefs.current[slot];
+        if (coreMesh) {
+          const coreBoost = 1 + sample.morphFlash * 0.72 + Math.sin(t * 28 + slot) * 0.08;
+          coreMesh.position.set(0, centerY, 0);
+          coreMesh.scale.set(r * coreBoost, vertR * coreBoost, r * coreBoost);
+          coreMesh.rotation.set(t * 2.2, -t * 3.1, 0);
+        }
+        const coreMat = phoenixCoreMats.current[slot];
+        if (coreMat) {
+          coreMat.opacity = Math.min(0.95, (0.58 + sample.morphFlash * 0.38) * sample.fireballIntensity);
+        }
+
+        const coronaMesh = phoenixCoronaMeshRefs.current[slot];
+        if (coronaMesh) {
+          const pulse = 1 + Math.sin(t * 18 + slot * 1.7) * 0.04;
+          coronaMesh.position.set(0, centerY, 0);
+          coronaMesh.scale.set(r * pulse, vertR * pulse, r * pulse);
+          coronaMesh.rotation.y = -t * 2.1;
+        }
+        const coronaMat = phoenixCoronaMats.current[slot];
+        if (coronaMat) {
+          coronaMat.opacity = (0.22 + sample.morphFlash * 0.2) * sample.fireballIntensity;
+        }
+
+        const rimMesh = phoenixGroundRimRefs.current[slot];
+        if (rimMesh) {
+          rimMesh.scale.set(r, r, 1);
+        }
+        const rimMat = phoenixGroundRimMats.current[slot];
+        if (rimMat) {
+          rimMat.opacity = 0.84 * sample.fireballIntensity;
+        }
         continue;
       }
+
+      // Banshee Sonic Scream expanding rings
+      if (bansheeSlot >= MAX_AOE) continue;
+      const slot = bansheeSlot++;
+      const grp = aoeGroupRefs.current[slot];
+      if (!grp) continue;
       grp.visible = true;
       grp.position.set(ring.x, 0.08, ring.z);
       grp.scale.set(ring.radius, 1, ring.radius);
       const fade = Math.max(0, 1 - ring.elapsed / ring.duration);
-      const rMat = aoeRingMats.current[i];
-      const irMat = aoeInnerRingMats.current[i];
-      const dMat = aoeDomeMats.current[i];
+      const rMat = aoeRingMats.current[slot];
+      const irMat = aoeInnerRingMats.current[slot];
+      const dMat = aoeDomeMats.current[slot];
       if (rMat) {
         rMat.color.set(ring.color);
         rMat.opacity = 0.88 * fade;
       }
       if (irMat) {
-        irMat.color.set(ring.kind === 'phoenix' ? '#fde047' : '#ffe4e6');
+        irMat.color.set('#ffe4e6');
         irMat.opacity = 0.72 * fade;
       }
       if (dMat) {
-        dMat.color.set(ring.kind === 'phoenix' ? '#fb923c' : '#fb7185');
-        dMat.opacity = (ring.kind === 'phoenix' ? 0.38 : 0.22) * fade;
+        dMat.color.set('#fb7185');
+        dMat.opacity = 0.22 * fade;
       }
+    }
+
+    for (let i = bansheeSlot; i < MAX_AOE; i++) {
+      const grp = aoeGroupRefs.current[i];
+      if (grp) grp.visible = false;
+    }
+    for (let i = phoenixSlot; i < MAX_PHOENIX_FIREBALLS; i++) {
+      const grp = phoenixGroupRefs.current[i];
+      if (grp) grp.visible = false;
     }
 
     // 3. Distinct Sword / Club Melee Slashes (centered on fighter, symmetric front semicircle!)
@@ -312,6 +494,93 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
               opacity={0.32}
               side={THREE.DoubleSide}
               depthWrite={false}
+            />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Pooled Volumetric GPU-Shader Phoenix Fireballs (Phoenix literally transforms into an expanding orb of fire!) */}
+      {Array.from({ length: MAX_PHOENIX_FIREBALLS }).map((_, i) => (
+        <group
+          key={`phoenix_fb_${i}`}
+          ref={(el) => {
+            phoenixGroupRefs.current[i] = el;
+          }}
+          visible={false}
+        >
+          {/* Exact ground damage-radius ember rim */}
+          <mesh
+            ref={(el) => {
+              phoenixGroundRimRefs.current[i] = el;
+            }}
+            geometry={sharedGeos.phoenixGroundRim}
+            position={[0, 0.06, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            renderOrder={10}
+            dispose={null}
+          >
+            <meshBasicMaterial
+              ref={(el) => {
+                phoenixGroundRimMats.current[i] = el;
+              }}
+              color="#fde047"
+              transparent
+              opacity={0.84}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Boiling volumetric plasma fireball sphere */}
+          <mesh
+            ref={(el) => {
+              phoenixOuterMeshRefs.current[i] = el;
+            }}
+            geometry={sharedGeos.phoenixOuterSphere}
+            material={sharedGeos.phoenixOuterMats[i]}
+            renderOrder={13}
+            dispose={null}
+          />
+          {/* Incandescent white-gold solar core (flares on ignition & rebirth) */}
+          <mesh
+            ref={(el) => {
+              phoenixCoreMeshRefs.current[i] = el;
+            }}
+            geometry={sharedGeos.phoenixCoreSphere}
+            renderOrder={14}
+            dispose={null}
+          >
+            <meshBasicMaterial
+              ref={(el) => {
+                phoenixCoreMats.current[i] = el;
+              }}
+              color="#fffbeb"
+              transparent
+              opacity={0.62}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Soft counter-rotating additive outer flame corona */}
+          <mesh
+            ref={(el) => {
+              phoenixCoronaMeshRefs.current[i] = el;
+            }}
+            geometry={sharedGeos.phoenixCoronaSphere}
+            renderOrder={14}
+            dispose={null}
+          >
+            <meshBasicMaterial
+              ref={(el) => {
+                phoenixCoronaMats.current[i] = el;
+              }}
+              color="#ff6b1a"
+              transparent
+              opacity={0.22}
+              depthWrite={false}
+              blending={THREE.AdditiveBlending}
+              toneMapped={false}
             />
           </mesh>
         </group>

@@ -58,6 +58,8 @@ import {
   generateArenaObstacles,
   getProjectileVisualKind,
   isInSuddenDeathLava,
+  PHOENIX_EXPLOSION_DURATION,
+  samplePhoenixFireball,
   snapDirectionTo8Way,
   stepCombatSimulation,
   SUDDEN_DEATH_DURATION_SEC,
@@ -2863,5 +2865,48 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(rebuiltRings.arenaAimTrailBorderGeo).not.toBe(rings.arenaAimTrailBorderGeo);
     checkChevronGeo(rebuiltRings.arenaAimChevronGeo);
     checkTrailGeo(rebuiltRings.arenaAimTrailGeo);
+  });
+
+  it('morphs Phoenix into an exact-radius Fireball across all 4 damage ticks and reforms cleanly on rebirth', () => {
+    const dur = PHOENIX_EXPLOSION_DURATION;
+    expect(dur).toBeCloseTo(0.72, 4);
+
+    // 1. Ignition (progress 0 -> 0.14): bird shrinks smoothly from 1 -> 0 with ignition flash
+    const start = samplePhoenixFireball(0, dur, 0.8);
+    expect(start.birdVisible).toBe(true);
+    expect(start.birdScale).toBeCloseTo(1, 4);
+    expect(start.fireballRadius).toBeCloseTo(0.8, 4);
+
+    const midIgnite = samplePhoenixFireball(dur * 0.07, dur, 1.35);
+    expect(midIgnite.birdScale).toBeGreaterThan(0.5);
+    expect(midIgnite.birdScale).toBeLessThan(1);
+    expect(midIgnite.morphFlash).toBeGreaterThan(0.9);
+    expect(midIgnite.fireballRadius).toBeCloseTo(1.35, 4);
+
+    // 2. Full Fireball phase (progress 0.14..0.86, covering all 4 damage ticks at 0.08, 0.26, 0.44, 0.62s)
+    for (const tickSec of [0.11, 0.26, 0.44, 0.619]) {
+      const s = samplePhoenixFireball(tickSec, dur, 3.4);
+      expect(s.birdVisible).toBe(false);
+      expect(s.birdScale).toBe(0);
+      expect(s.fireballRadius).toBeCloseTo(3.4, 4);
+      expect(s.fireballIntensity).toBe(1);
+      expect(s.morphFlash).toBe(0);
+    }
+
+    // 3. Rebirth & Implosion (progress 0.86..1.0): fireball collapses inward while bird reforms to 1.0
+    const midRebirth = samplePhoenixFireball(dur * 0.93, dur, 2.3);
+    expect(midRebirth.birdVisible).toBe(true);
+    expect(midRebirth.birdScale).toBeGreaterThan(0.5);
+    expect(midRebirth.birdScale).toBeLessThan(1);
+    expect(midRebirth.fireballRadius).toBeLessThan(2.3);
+    expect(midRebirth.fireballRadius).toBeGreaterThan(0.45);
+    expect(midRebirth.morphFlash).toBeGreaterThan(0.9);
+
+    const end = samplePhoenixFireball(dur, dur, 2.09);
+    expect(end.birdVisible).toBe(true);
+    expect(end.birdScale).toBeCloseTo(1, 4);
+    expect(end.fireballRadius).toBeCloseTo(0.45, 4);
+    expect(end.fireballIntensity).toBeCloseTo(0, 4);
+    expect(end.morphFlash).toBeCloseTo(0, 4);
   });
 });

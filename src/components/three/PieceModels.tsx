@@ -23,6 +23,8 @@ export interface CombatFighterAnimState {
   cooldownRatio: number; // 0 (ready) .. 1 (cooling)
   hpRatio: number; // 0 .. 1 live combat HP
   moveSpeed: number; // 0 .. 1.5 normalized ground movement speed
+  phoenixMorphActive: boolean; // true while Phoenix/Shapeshifter is transformed into Fiery Explosion fireball
+  phoenixBirdScale: number; // 0..1 bird mesh scale during ignition / rebirth morph
 }
 
 export interface PieceFigureProps {
@@ -217,6 +219,8 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
       const hitFlash = combatAnimRef ? combatAnimRef.current.hitFlash : false;
       const moveSpeed = combatAnimRef ? combatAnimRef.current.moveSpeed : 0;
       const isDead = combatAnimRef ? combatAnimRef.current.hpRatio <= 0.001 : false;
+      const phoenixMorphActive = combatAnimRef ? combatAnimRef.current.phoenixMorphActive : false;
+      const phoenixBirdScale = combatAnimRef ? combatAnimRef.current.phoenixBirdScale : 1;
 
       if (moveSpeed > 0.04) {
         walkPhaseRef.current += dt * (7.5 + Math.min(1.5, moveSpeed) * 6.5);
@@ -227,7 +231,9 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
 
       if (rootRef.current) {
         const hitPunch = hitFlash && !isDead ? 1.08 : 1;
-        rootRef.current.scale.setScalar(hitPunch);
+        const morphScale = phoenixMorphActive ? Math.max(0.001, phoenixBirdScale) : 1;
+        rootRef.current.visible = !phoenixMorphActive || phoenixBirdScale > 0.04;
+        rootRef.current.scale.setScalar(hitPunch * morphScale);
         if (isDead) {
           rootRef.current.position.y = 0;
           rootRef.current.rotation.z = 0;
@@ -320,20 +326,20 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
       }
 
       if (invulnMeshRef.current) {
-        invulnMeshRef.current.visible = invuln;
-        if (invuln) {
+        invulnMeshRef.current.visible = invuln && !phoenixMorphActive;
+        if (invuln && !phoenixMorphActive) {
           invulnMeshRef.current.rotation.y = t * 2.2;
         }
       }
 
       if (hitFlashMeshRef.current) {
-        hitFlashMeshRef.current.visible = hitFlash && !isDead;
+        hitFlashMeshRef.current.visible = hitFlash && !isDead && !phoenixMorphActive;
       }
 
       if (hpMat && combatAnimRef) {
         const ratio = Math.max(0, Math.min(1, combatAnimRef.current.hpRatio));
         if (arenaHpGroupRef.current) {
-          arenaHpGroupRef.current.visible = ratio > 0.001;
+          arenaHpGroupRef.current.visible = ratio > 0.001 && !phoenixMorphActive;
         }
         hpMat.uniforms.uProgress.value = ratio <= 0.001 ? 0 : Math.max(0.02, ratio);
         hpMat.uniforms.uColor.value.copy(
@@ -343,7 +349,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
 
       if (cdMat) {
         if (cdMeshRef.current && combatAnimRef) {
-          cdMeshRef.current.visible = !isDead;
+          cdMeshRef.current.visible = !isDead && !phoenixMorphActive;
         }
         const cd = combatAnimRef ? combatAnimRef.current.cooldownRatio : cooldownRatio ?? 0;
         cdMat.uniforms.uProgress.value = Math.max(0.03, 1 - cd);

@@ -13,6 +13,7 @@ import { CombatControlInput } from './gamepad';
 
 export const ARENA_HALF_SIZE = 9.2;
 export const FIXED_DT = 1 / 60;
+export const PHOENIX_EXPLOSION_DURATION = 0.72;
 export const SUDDEN_DEATH_START_SEC = 30;
 export const SUDDEN_DEATH_DURATION_SEC = 30;
 export const SUDDEN_DEATH_DPS = 1;
@@ -225,6 +226,76 @@ export type CombatEvent =
   | { type: 'crystal_shatter'; x: number; z: number }
   | { type: 'sudden_death_start' }
   | { type: 'ko'; outcome: CombatOutcome };
+
+export interface PhoenixFireballSample {
+  /** Normalized 0..1 progress across the Fiery Explosion duration */
+  progress: number;
+  /** 0..1 visual scale of the Phoenix bird body (0 = fully transformed into fireball) */
+  birdScale: number;
+  /** False while the bird body is completely hidden inside the blazing fireball */
+  birdVisible: boolean;
+  /** Visual fireball radius: exact 1:1 ringRadius across all 4 damage ticks, then imploding */
+  fireballRadius: number;
+  /** 0..1 fireball intensity / opacity envelope */
+  fireballIntensity: number;
+  /** 0..1 bright golden flash during ignition (0..0.14) and rebirth (0.86..1.0) */
+  morphFlash: number;
+}
+
+const PHOENIX_IGNITE_END = 0.14;
+const PHOENIX_REBIRTH_START = 0.86;
+const PHOENIX_IMPLODE_TARGET_RADIUS = 0.45;
+
+/**
+ * Pure visual morph sampler for Phoenix's authentic Fiery Explosion transformation:
+ * - Ignition (0..0.14): bird collapses into incandescent fire with bright ignition flash
+ * - Full Fireball (0.14..0.86, covering all 4 damage ticks): bird hidden; fireball matches exact ringRadius
+ * - Rebirth (0.86..1.0): fireball implodes back to center while Phoenix rises out of the flames
+ */
+export function samplePhoenixFireball(
+  elapsed: number,
+  duration: number,
+  ringRadius: number
+): PhoenixFireballSample {
+  const safeDur = Math.max(0.01, duration);
+  const progress = Math.max(0, Math.min(1, elapsed / safeDur));
+
+  if (progress < PHOENIX_IGNITE_END) {
+    const t = progress / PHOENIX_IGNITE_END;
+    const birdScale = Math.max(0, 1 - t * t);
+    return {
+      progress,
+      birdScale,
+      birdVisible: birdScale > 0.04,
+      fireballRadius: ringRadius,
+      fireballIntensity: Math.min(1, 0.45 + t * 0.55),
+      morphFlash: Math.sin(t * Math.PI),
+    };
+  }
+
+  if (progress <= PHOENIX_REBIRTH_START) {
+    return {
+      progress,
+      birdScale: 0,
+      birdVisible: false,
+      fireballRadius: ringRadius,
+      fireballIntensity: 1,
+      morphFlash: 0,
+    };
+  }
+
+  const t = (progress - PHOENIX_REBIRTH_START) / (1 - PHOENIX_REBIRTH_START);
+  const eased = 1 - (1 - t) * (1 - t);
+  const birdScale = Math.max(0, Math.min(1, eased));
+  return {
+    progress,
+    birdScale,
+    birdVisible: birdScale > 0.04,
+    fireballRadius: ringRadius + (PHOENIX_IMPLODE_TARGET_RADIUS - ringRadius) * eased,
+    fireballIntensity: Math.max(0, 1 - t * t),
+    morphFlash: Math.sin(t * Math.PI),
+  };
+}
 
 export function snapDirectionTo8Way(dirX: number, dirZ: number): { x: number; z: number } {
   const len = Math.hypot(dirX, dirZ);
@@ -741,10 +812,11 @@ function performAttack(
   }
 
   if (fighter.attackType === 'aoe_phoenix') {
-    const duration = 0.72;
+    const duration = PHOENIX_EXPLOSION_DURATION;
     fighter.attackAnimTimer = duration;
     fighter.attackLockTimer = duration;
     fighter.invulnerableTimer = duration; // Invulnerable during Fiery Explosion!
+    spawnSparks(state, fighter.x, fighter.z, '#fde047', 12, 5.2);
     state.aoeRings.push({
       id: state.nextEntityId++,
       ownerRole: fighter.role,

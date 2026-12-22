@@ -6,6 +6,7 @@ import {
   CombatState,
   createCombatState,
   ProjectileState,
+  samplePhoenixFireball,
   stepCombatSimulation,
 } from '../../game/combatSim';
 import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
@@ -1605,23 +1606,108 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           ctx.restore();
         }
 
-        // 6. AoE Rings (Phoenix Fiery Explosion / Banshee Sonic Scream)
+        // 6. AoE Effects (Authentic Phoenix Fireball Transformation & Banshee Sonic Scream)
         for (const ring of sim.aoeRings) {
           const rx = toX(ring.x);
           const ry = toY(ring.z);
+
+          if (ring.kind === 'phoenix') {
+            const sample = samplePhoenixFireball(ring.elapsed, ring.duration, ring.radius);
+            const fbR = Math.max(6, sample.fireballRadius * scale);
+            const intensity = sample.fireballIntensity;
+
+            ctx.save();
+            ctx.translate(rx, ry);
+
+            // Outer warm heat halo
+            const halo = ctx.createRadialGradient(0, 0, fbR * 0.55, 0, 0, fbR * 1.15);
+            halo.addColorStop(0, `rgba(249, 115, 22, ${(0.34 * intensity).toFixed(3)})`);
+            halo.addColorStop(0.75, `rgba(220, 38, 38, ${(0.28 * intensity).toFixed(3)})`);
+            halo.addColorStop(1, 'rgba(220, 38, 38, 0)');
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(0, 0, fbR * 1.15, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Swirling 16-lobe blazing fireball body filling exact fireballRadius
+            ctx.save();
+            ctx.rotate(tSec * 2.6);
+            const bodyGrad = ctx.createRadialGradient(0, 0, fbR * 0.06, 0, 0, fbR);
+            bodyGrad.addColorStop(0, `rgba(255, 251, 235, ${(0.96 * intensity).toFixed(3)})`);
+            bodyGrad.addColorStop(0.32, `rgba(253, 224, 71, ${(0.88 * intensity).toFixed(3)})`);
+            bodyGrad.addColorStop(0.68, `rgba(249, 115, 22, ${(0.78 * intensity).toFixed(3)})`);
+            bodyGrad.addColorStop(0.94, `rgba(220, 38, 38, ${(0.86 * intensity).toFixed(3)})`);
+            bodyGrad.addColorStop(1, `rgba(153, 27, 27, ${(0.55 * intensity).toFixed(3)})`);
+            ctx.fillStyle = bodyGrad;
+            ctx.beginPath();
+            const lobes = 16;
+            for (let k = 0; k < lobes * 2; k++) {
+              const a = (k / (lobes * 2)) * Math.PI * 2;
+              const wobble = 1 + Math.sin(tSec * 22 + k * 1.7) * 0.045;
+              const rad = fbR * (k % 2 === 0 ? 1.03 : 0.87) * wobble;
+              const px = Math.cos(a) * rad;
+              const py = Math.sin(a) * rad;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            // Counter-rotating incandescent inner flame star
+            ctx.save();
+            ctx.rotate(-tSec * 4.2);
+            const coreR = fbR * (0.56 + sample.morphFlash * 0.24);
+            const coreGrad = ctx.createRadialGradient(0, 0, coreR * 0.08, 0, 0, coreR);
+            coreGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * intensity).toFixed(3)})`);
+            coreGrad.addColorStop(0.55, `rgba(254, 240, 138, ${(0.75 * intensity).toFixed(3)})`);
+            coreGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+            ctx.fillStyle = coreGrad;
+            ctx.beginPath();
+            const coreLobes = 10;
+            for (let k = 0; k < coreLobes * 2; k++) {
+              const a = (k / (coreLobes * 2)) * Math.PI * 2;
+              const rad = coreR * (k % 2 === 0 ? 1.0 : 0.68);
+              const px = Math.cos(a) * rad;
+              const py = Math.sin(a) * rad;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            // Crisp exact damage-radius golden ember ring
+            ctx.strokeStyle = `rgba(254, 240, 138, ${(0.9 * intensity).toFixed(3)})`;
+            ctx.lineWidth = Math.max(2, scale * 0.095);
+            ctx.beginPath();
+            ctx.arc(0, 0, fbR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Ignition & Rebirth golden-white flash burst
+            if (sample.morphFlash > 0.02) {
+              const flashR = fbR * (0.65 + sample.morphFlash * 0.45);
+              const flashGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, flashR);
+              flashGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * sample.morphFlash).toFixed(3)})`);
+              flashGrad.addColorStop(0.5, `rgba(254, 240, 138, ${(0.55 * sample.morphFlash).toFixed(3)})`);
+              flashGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+              ctx.fillStyle = flashGrad;
+              ctx.beginPath();
+              ctx.arc(0, 0, flashR, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.restore();
+            continue;
+          }
+
+          // Banshee Sonic Scream ring
           const rr = Math.max(4, ring.radius * scale);
           const alpha = Math.max(0.12, 1 - ring.elapsed / Math.max(0.05, ring.duration));
-
           const grad = ctx.createRadialGradient(rx, ry, rr * 0.45, rx, ry, rr);
-          if (ring.kind === 'phoenix') {
-            grad.addColorStop(0, `rgba(254, 240, 138, ${alpha * 0.15})`);
-            grad.addColorStop(0.7, `rgba(249, 115, 22, ${alpha * 0.72})`);
-            grad.addColorStop(1, `rgba(254, 240, 138, ${alpha * 0.9})`);
-          } else {
-            grad.addColorStop(0, `rgba(192, 132, 252, ${alpha * 0.12})`);
-            grad.addColorStop(0.75, `rgba(168, 85, 247, ${alpha * 0.65})`);
-            grad.addColorStop(1, `rgba(245, 208, 254, ${alpha * 0.9})`);
-          }
+          grad.addColorStop(0, `rgba(192, 132, 252, ${alpha * 0.12})`);
+          grad.addColorStop(0.75, `rgba(168, 85, 247, ${alpha * 0.65})`);
+          grad.addColorStop(1, `rgba(245, 208, 254, ${alpha * 0.9})`);
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.arc(rx, ry, rr, 0, Math.PI * 2);
@@ -1735,6 +1821,33 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             drawY = fy - (1 - arrEased) * scale * 2.2;
             drawR = fr * (0.68 + arrEased * 0.32 + settleBounce);
             drawAlpha = Math.max(0.12, Math.min(1, arr * 1.45 + 0.15));
+          }
+
+          const phoenixRing = sim.aoeRings.find(
+            (r) => r.kind === 'phoenix' && r.ownerRole === f.role
+          );
+          if (phoenixRing) {
+            const pSample = samplePhoenixFireball(
+              phoenixRing.elapsed,
+              phoenixRing.duration,
+              phoenixRing.radius
+            );
+            // Hide Phoenix medallion, rings & chevron completely while transformed into the Fireball
+            if (!pSample.birdVisible) {
+              continue;
+            }
+            // Brief ignition / rebirth morph edge without rings or chevron
+            ctx.save();
+            ctx.globalAlpha = drawAlpha * Math.min(1, pSample.birdScale * 1.25);
+            drawUnitToken2D(ctx, f.effectiveUnitId, f.side, fx, drawY, drawR * pSample.birdScale, {
+              facingAngle: Math.atan2(f.facingZ, f.facingX),
+              showFacingChevron: false,
+              hitFlash: true,
+              mimicShimmer: f.isShapeshifter,
+              timeSec: tSec,
+            });
+            ctx.restore();
+            continue;
           }
 
           ctx.save();

@@ -7,6 +7,7 @@ import {
   CombatEvent,
   CombatState,
   createCombatState,
+  samplePhoenixFireball,
   stepCombatSimulation,
 } from '../../game/combatSim';
 import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
@@ -489,6 +490,8 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     cooldownRatio: 0,
     hpRatio: combatSetup.attacker.startHp / Math.max(1, combatSetup.attacker.maxHp),
     moveSpeed: 0,
+    phoenixMorphActive: false,
+    phoenixBirdScale: 1,
   });
   const defenderAnimRef = useRef<CombatFighterAnimState>({
     attacking: false,
@@ -497,6 +500,8 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     cooldownRatio: 0,
     hpRatio: combatSetup.defender.startHp / Math.max(1, combatSetup.defender.maxHp),
     moveSpeed: 0,
+    phoenixMorphActive: false,
+    phoenixBirdScale: 1,
   });
   const prevAttPosRef = useRef<{ x: number; z: number }>({
     x: activeCombatRef.current.attacker.x,
@@ -772,11 +777,30 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     const attCd = Math.min(1, a.cooldown / Math.max(0.01, a.cooldownDuration));
     const defCd = Math.min(1, d.cooldown / Math.max(0.01, d.cooldownDuration));
 
+    let attPhoenixMorph = false;
+    let attPhoenixScale = 1;
+    let defPhoenixMorph = false;
+    let defPhoenixScale = 1;
+    for (let i = 0; i < sim.aoeRings.length; i++) {
+      const ring = sim.aoeRings[i];
+      if (ring.kind !== 'phoenix') continue;
+      const sample = samplePhoenixFireball(ring.elapsed, ring.duration, ring.radius);
+      if (ring.ownerRole === 'attacker') {
+        attPhoenixMorph = true;
+        attPhoenixScale = sample.birdScale;
+      } else {
+        defPhoenixMorph = true;
+        defPhoenixScale = sample.birdScale;
+      }
+    }
+
     attackerAnimRef.current.attacking = a.attackAnimTimer > 0;
     attackerAnimRef.current.invulnerable = a.invulnerableTimer > 0;
     attackerAnimRef.current.hitFlash = a.hitFlashTimer > 0;
     attackerAnimRef.current.cooldownRatio = attCd;
     attackerAnimRef.current.hpRatio = Math.max(0, a.hp / Math.max(1, a.maxHp));
+    attackerAnimRef.current.phoenixMorphActive = attPhoenixMorph && a.hp > 0;
+    attackerAnimRef.current.phoenixBirdScale = attPhoenixScale;
     attackerAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
       attackerAnimRef.current.moveSpeed,
       Math.min(1.5, attDispSpeed / 5.4),
@@ -788,6 +812,8 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     defenderAnimRef.current.hitFlash = d.hitFlashTimer > 0;
     defenderAnimRef.current.cooldownRatio = defCd;
     defenderAnimRef.current.hpRatio = Math.max(0, d.hp / Math.max(1, d.maxHp));
+    defenderAnimRef.current.phoenixMorphActive = defPhoenixMorph && d.hp > 0;
+    defenderAnimRef.current.phoenixBirdScale = defPhoenixScale;
     defenderAnimRef.current.moveSpeed = THREE.MathUtils.lerp(
       defenderAnimRef.current.moveSpeed,
       Math.min(1.5, defDispSpeed / 5.4),
