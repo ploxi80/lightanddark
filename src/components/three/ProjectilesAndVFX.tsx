@@ -52,6 +52,7 @@ const PHOENIX_FIREBALL_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
   uniform float uFlash;
+  uniform float uDarkTint;
   varying vec2 vUv;
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
@@ -67,19 +68,31 @@ const PHOENIX_FIREBALL_FRAG = /* glsl */ `
     float n2 = texture2D(uLavaTex, uv2).g;
     float plasma = clamp(n1 * 0.58 + n2 * 0.52, 0.0, 1.0);
 
-    vec3 colCrimson = vec3(0.86, 0.14, 0.03);
-    vec3 colOrange  = vec3(1.00, 0.42, 0.04);
-    vec3 colGold    = vec3(1.00, 0.86, 0.28);
-    vec3 colWhite   = vec3(1.00, 0.98, 0.86);
+    // Light Phoenix: deep volcanic red -> fiery red-orange -> blazing orange -> rich golden-yellow (no white!)
+    vec3 lightDeep  = vec3(0.68, 0.06, 0.01);
+    vec3 lightMid   = vec3(0.95, 0.24, 0.02);
+    vec3 lightOrng  = vec3(1.00, 0.50, 0.04);
+    vec3 lightGold  = vec3(1.00, 0.82, 0.14);
 
-    float heat = clamp(plasma * 0.72 + fresnel * 0.52 + uFlash * 0.45, 0.0, 1.0);
-    vec3 fireCol = mix(colCrimson, colOrange, smoothstep(0.08, 0.42, heat));
-    fireCol = mix(fireCol, colGold, smoothstep(0.40, 0.74, heat));
-    fireCol = mix(fireCol, colWhite, smoothstep(0.74, 0.98, heat));
+    // Dark Shapeshifter-Phoenix: shadow-crimson -> blood-magenta -> ember-orange -> dark amber
+    vec3 darkDeep   = vec3(0.34, 0.03, 0.14);
+    vec3 darkMid    = vec3(0.82, 0.07, 0.22);
+    vec3 darkOrng   = vec3(0.96, 0.28, 0.06);
+    vec3 darkGold   = vec3(0.98, 0.58, 0.16);
+
+    vec3 c0 = mix(lightDeep, darkDeep, uDarkTint);
+    vec3 c1 = mix(lightMid, darkMid, uDarkTint);
+    vec3 c2 = mix(lightOrng, darkOrng, uDarkTint);
+    vec3 c3 = mix(lightGold, darkGold, uDarkTint);
+
+    float heat = clamp(plasma * 0.72 + fresnel * 0.48 + uFlash * 0.34, 0.0, 1.0);
+    vec3 fireCol = mix(c0, c1, smoothstep(0.06, 0.36, heat));
+    fireCol = mix(fireCol, c2, smoothstep(0.34, 0.68, heat));
+    fireCol = mix(fireCol, c3, smoothstep(0.66, 0.98, heat));
 
     float floorFade = smoothstep(-0.04, 0.24, vWorldPos.y);
-    float alpha = (0.44 + plasma * 0.22 + fresnel * 0.44 + uFlash * 0.22) * floorFade * uIntensity;
-    gl_FragColor = vec4(fireCol, clamp(alpha, 0.0, 0.96));
+    float alpha = (0.48 + plasma * 0.22 + fresnel * 0.42 + uFlash * 0.18) * floorFade * uIntensity;
+    gl_FragColor = vec4(fireCol, clamp(alpha, 0.0, 0.94));
   }
 `;
 
@@ -156,6 +169,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
           uTime: { value: 0 },
           uIntensity: { value: 1 },
           uFlash: { value: 0 },
+          uDarkTint: { value: 0 },
         },
         transparent: true,
         depthWrite: false,
@@ -289,6 +303,9 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
         const grp = phoenixGroupRefs.current[slot];
         if (!grp) continue;
 
+        const owner = ring.ownerRole === 'attacker' ? sim.attacker : sim.defender;
+        const isDarkMimic = owner.isShapeshifter;
+
         const sample = samplePhoenixFireball(ring.elapsed, ring.duration, ring.radius);
         const r = Math.max(0.25, sample.fireballRadius);
         const vertR = Math.min(r * 0.56, 2.05);
@@ -301,6 +318,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
         outerMat.uniforms.uTime.value = t;
         outerMat.uniforms.uIntensity.value = sample.fireballIntensity;
         outerMat.uniforms.uFlash.value = sample.morphFlash;
+        outerMat.uniforms.uDarkTint.value = isDarkMimic ? 1 : 0;
 
         const outerMesh = phoenixOuterMeshRefs.current[slot];
         if (outerMesh) {
@@ -311,14 +329,15 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
 
         const coreMesh = phoenixCoreMeshRefs.current[slot];
         if (coreMesh) {
-          const coreBoost = 1 + sample.morphFlash * 0.72 + Math.sin(t * 28 + slot) * 0.08;
+          const coreBoost = 1 + sample.morphFlash * 0.58 + Math.sin(t * 28 + slot) * 0.08;
           coreMesh.position.set(0, centerY, 0);
           coreMesh.scale.set(r * coreBoost, vertR * coreBoost, r * coreBoost);
           coreMesh.rotation.set(t * 2.2, -t * 3.1, 0);
         }
         const coreMat = phoenixCoreMats.current[slot];
         if (coreMat) {
-          coreMat.opacity = Math.min(0.95, (0.58 + sample.morphFlash * 0.38) * sample.fireballIntensity);
+          coreMat.color.set(isDarkMimic ? '#e11d48' : '#f97316');
+          coreMat.opacity = Math.min(0.84, (0.48 + sample.morphFlash * 0.28) * sample.fireballIntensity);
         }
 
         const coronaMesh = phoenixCoronaMeshRefs.current[slot];
@@ -330,7 +349,8 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
         }
         const coronaMat = phoenixCoronaMats.current[slot];
         if (coronaMat) {
-          coronaMat.opacity = (0.22 + sample.morphFlash * 0.2) * sample.fireballIntensity;
+          coronaMat.color.set(isDarkMimic ? '#be123c' : '#ea580c');
+          coronaMat.opacity = (0.15 + sample.morphFlash * 0.14) * sample.fireballIntensity;
         }
 
         const rimMesh = phoenixGroundRimRefs.current[slot];
@@ -339,6 +359,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
         }
         const rimMat = phoenixGroundRimMats.current[slot];
         if (rimMat) {
+          rimMat.color.set(isDarkMimic ? '#f43f5e' : '#f59e0b');
           rimMat.opacity = 0.84 * sample.fireballIntensity;
         }
         continue;
@@ -541,28 +562,27 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
             renderOrder={13}
             dispose={null}
           />
-          {/* Incandescent white-gold solar core (flares on ignition & rebirth) */}
+          {/* Glowing orange-amber inner fire core (normal blending prevents harsh white blowout!) */}
           <mesh
             ref={(el) => {
               phoenixCoreMeshRefs.current[i] = el;
             }}
             geometry={sharedGeos.phoenixCoreSphere}
-            renderOrder={14}
+            renderOrder={12}
             dispose={null}
           >
             <meshBasicMaterial
               ref={(el) => {
                 phoenixCoreMats.current[i] = el;
               }}
-              color="#fffbeb"
+              color="#f97316"
               transparent
-              opacity={0.62}
+              opacity={0.54}
               depthWrite={false}
-              blending={THREE.AdditiveBlending}
               toneMapped={false}
             />
           </mesh>
-          {/* Soft counter-rotating additive outer flame corona */}
+          {/* Soft counter-rotating fiery outer corona */}
           <mesh
             ref={(el) => {
               phoenixCoronaMeshRefs.current[i] = el;
@@ -575,9 +595,9 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
               ref={(el) => {
                 phoenixCoronaMats.current[i] = el;
               }}
-              color="#ff6b1a"
+              color="#ea580c"
               transparent
-              opacity={0.22}
+              opacity={0.16}
               depthWrite={false}
               blending={THREE.AdditiveBlending}
               toneMapped={false}

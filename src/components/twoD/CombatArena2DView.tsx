@@ -1612,6 +1612,8 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
           const ry = toY(ring.z);
 
           if (ring.kind === 'phoenix') {
+            const owner = ring.ownerRole === 'attacker' ? sim.attacker : sim.defender;
+            const isDarkMimic = owner.isShapeshifter;
             const sample = samplePhoenixFireball(ring.elapsed, ring.duration, ring.radius);
             const fbR = Math.max(6, sample.fireballRadius * scale);
             const intensity = sample.fireballIntensity;
@@ -1621,23 +1623,37 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
 
             // Outer warm heat halo
             const halo = ctx.createRadialGradient(0, 0, fbR * 0.55, 0, 0, fbR * 1.15);
-            halo.addColorStop(0, `rgba(249, 115, 22, ${(0.34 * intensity).toFixed(3)})`);
-            halo.addColorStop(0.75, `rgba(220, 38, 38, ${(0.28 * intensity).toFixed(3)})`);
-            halo.addColorStop(1, 'rgba(220, 38, 38, 0)');
+            if (isDarkMimic) {
+              halo.addColorStop(0, `rgba(225, 29, 72, ${(0.34 * intensity).toFixed(3)})`);
+              halo.addColorStop(0.75, `rgba(136, 19, 55, ${(0.3 * intensity).toFixed(3)})`);
+              halo.addColorStop(1, 'rgba(136, 19, 55, 0)');
+            } else {
+              halo.addColorStop(0, `rgba(249, 115, 22, ${(0.34 * intensity).toFixed(3)})`);
+              halo.addColorStop(0.75, `rgba(220, 38, 38, ${(0.28 * intensity).toFixed(3)})`);
+              halo.addColorStop(1, 'rgba(220, 38, 38, 0)');
+            }
             ctx.fillStyle = halo;
             ctx.beginPath();
             ctx.arc(0, 0, fbR * 1.15, 0, Math.PI * 2);
             ctx.fill();
 
-            // Swirling 16-lobe blazing fireball body filling exact fireballRadius
+            // Swirling 16-lobe blazing fireball body (pure saturated gold -> orange -> crimson, no white!)
             ctx.save();
             ctx.rotate(tSec * 2.6);
             const bodyGrad = ctx.createRadialGradient(0, 0, fbR * 0.06, 0, 0, fbR);
-            bodyGrad.addColorStop(0, `rgba(255, 251, 235, ${(0.96 * intensity).toFixed(3)})`);
-            bodyGrad.addColorStop(0.32, `rgba(253, 224, 71, ${(0.88 * intensity).toFixed(3)})`);
-            bodyGrad.addColorStop(0.68, `rgba(249, 115, 22, ${(0.78 * intensity).toFixed(3)})`);
-            bodyGrad.addColorStop(0.94, `rgba(220, 38, 38, ${(0.86 * intensity).toFixed(3)})`);
-            bodyGrad.addColorStop(1, `rgba(153, 27, 27, ${(0.55 * intensity).toFixed(3)})`);
+            if (isDarkMimic) {
+              bodyGrad.addColorStop(0, `rgba(251, 146, 60, ${(0.95 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.34, `rgba(244, 63, 94, ${(0.88 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.7, `rgba(190, 18, 60, ${(0.82 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.95, `rgba(112, 26, 117, ${(0.84 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(1, `rgba(74, 4, 78, ${(0.55 * intensity).toFixed(3)})`);
+            } else {
+              bodyGrad.addColorStop(0, `rgba(250, 204, 21, ${(0.96 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.32, `rgba(251, 146, 60, ${(0.9 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.68, `rgba(234, 88, 12, ${(0.84 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(0.94, `rgba(220, 38, 38, ${(0.86 * intensity).toFixed(3)})`);
+              bodyGrad.addColorStop(1, `rgba(153, 27, 27, ${(0.55 * intensity).toFixed(3)})`);
+            }
             ctx.fillStyle = bodyGrad;
             ctx.beginPath();
             const lobes = 16;
@@ -1654,14 +1670,20 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.fill();
             ctx.restore();
 
-            // Counter-rotating incandescent inner flame star
+            // Counter-rotating golden-orange inner flame star (no stark white center!)
             ctx.save();
             ctx.rotate(-tSec * 4.2);
-            const coreR = fbR * (0.56 + sample.morphFlash * 0.24);
+            const coreR = fbR * (0.56 + sample.morphFlash * 0.22);
             const coreGrad = ctx.createRadialGradient(0, 0, coreR * 0.08, 0, 0, coreR);
-            coreGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * intensity).toFixed(3)})`);
-            coreGrad.addColorStop(0.55, `rgba(254, 240, 138, ${(0.75 * intensity).toFixed(3)})`);
-            coreGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+            if (isDarkMimic) {
+              coreGrad.addColorStop(0, `rgba(251, 146, 60, ${(0.92 * intensity).toFixed(3)})`);
+              coreGrad.addColorStop(0.55, `rgba(225, 29, 72, ${(0.72 * intensity).toFixed(3)})`);
+              coreGrad.addColorStop(1, 'rgba(136, 19, 55, 0)');
+            } else {
+              coreGrad.addColorStop(0, `rgba(253, 224, 71, ${(0.92 * intensity).toFixed(3)})`);
+              coreGrad.addColorStop(0.55, `rgba(249, 115, 22, ${(0.74 * intensity).toFixed(3)})`);
+              coreGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+            }
             ctx.fillStyle = coreGrad;
             ctx.beginPath();
             const coreLobes = 10;
@@ -1677,20 +1699,28 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             ctx.fill();
             ctx.restore();
 
-            // Crisp exact damage-radius golden ember ring
-            ctx.strokeStyle = `rgba(254, 240, 138, ${(0.9 * intensity).toFixed(3)})`;
+            // Crisp exact damage-radius ember ring
+            ctx.strokeStyle = isDarkMimic
+              ? `rgba(244, 63, 94, ${(0.9 * intensity).toFixed(3)})`
+              : `rgba(250, 204, 21, ${(0.9 * intensity).toFixed(3)})`;
             ctx.lineWidth = Math.max(2, scale * 0.095);
             ctx.beginPath();
             ctx.arc(0, 0, fbR, 0, Math.PI * 2);
             ctx.stroke();
 
-            // Ignition & Rebirth golden-white flash burst
+            // Ignition & Rebirth golden-orange flash burst (no white)
             if (sample.morphFlash > 0.02) {
-              const flashR = fbR * (0.65 + sample.morphFlash * 0.45);
+              const flashR = fbR * (0.65 + sample.morphFlash * 0.42);
               const flashGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, flashR);
-              flashGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * sample.morphFlash).toFixed(3)})`);
-              flashGrad.addColorStop(0.5, `rgba(254, 240, 138, ${(0.55 * sample.morphFlash).toFixed(3)})`);
-              flashGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+              if (isDarkMimic) {
+                flashGrad.addColorStop(0, `rgba(251, 113, 133, ${(0.82 * sample.morphFlash).toFixed(3)})`);
+                flashGrad.addColorStop(0.5, `rgba(225, 29, 72, ${(0.52 * sample.morphFlash).toFixed(3)})`);
+                flashGrad.addColorStop(1, 'rgba(136, 19, 55, 0)');
+              } else {
+                flashGrad.addColorStop(0, `rgba(250, 204, 21, ${(0.84 * sample.morphFlash).toFixed(3)})`);
+                flashGrad.addColorStop(0.5, `rgba(249, 115, 22, ${(0.54 * sample.morphFlash).toFixed(3)})`);
+                flashGrad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+              }
               ctx.fillStyle = flashGrad;
               ctx.beginPath();
               ctx.arc(0, 0, flashR, 0, Math.PI * 2);
@@ -1842,7 +1872,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
             drawUnitToken2D(ctx, f.effectiveUnitId, f.side, fx, drawY, drawR * pSample.birdScale, {
               facingAngle: Math.atan2(f.facingZ, f.facingX),
               showFacingChevron: false,
-              hitFlash: true,
+              hitFlash: false,
               mimicShimmer: f.isShapeshifter,
               timeSec: tSec,
             });

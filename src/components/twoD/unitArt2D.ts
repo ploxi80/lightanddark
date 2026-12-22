@@ -47,7 +47,18 @@ interface SidePalette {
   glow: string;
 }
 
-function getPalette(unitId: UnitTypeId, side: Side): SidePalette {
+function getPalette(unitId: UnitTypeId, side: Side, mimicShimmer = false): SidePalette {
+  if (mimicShimmer) {
+    return {
+      bgInner: '#2e1038',
+      bgOuter: '#100516',
+      rimLight: '#f0abfc',
+      rimDark: '#881337',
+      iconPrimary: '#f5d0fe',
+      iconAccent: '#f43f5e',
+      glow: 'rgba(216, 180, 254, 0.8)',
+    };
+  }
   if (unitId === 'elem_air') {
     return {
       bgInner: '#1e3a5f',
@@ -706,7 +717,7 @@ export function drawUnitToken2D(
   r: number,
   opts: UnitTokenDrawOptions = {}
 ): void {
-  const pal = getPalette(unitId, side);
+  const pal = getPalette(unitId, side, opts.mimicShimmer);
   const t = opts.timeSec ?? 0;
 
   ctx.save();

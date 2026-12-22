@@ -385,7 +385,7 @@ function createFighter(
     cooldown: 0.35, // short grace period at battle start
     canMoveWhileAttacking: Boolean(effDef.canMoveWhileAttacking),
     invulnerableWhileAttacking: Boolean(effDef.invulnerableWhileAttacking),
-    projectileColor: effDef.projectileColor,
+    projectileColor: baseDef.isShapeshifter ? '#f43f5e' : effDef.projectileColor,
 
     attackAnimTimer: 0,
     attackLockTimer: 0,
@@ -816,7 +816,14 @@ function performAttack(
     fighter.attackAnimTimer = duration;
     fighter.attackLockTimer = duration;
     fighter.invulnerableTimer = duration; // Invulnerable during Fiery Explosion!
-    spawnSparks(state, fighter.x, fighter.z, '#fde047', 12, 5.2);
+    spawnSparks(
+      state,
+      fighter.x,
+      fighter.z,
+      fighter.isShapeshifter ? '#f43f5e' : '#f97316',
+      12,
+      5.2
+    );
     state.aoeRings.push({
       id: state.nextEntityId++,
       ownerRole: fighter.role,
@@ -830,7 +837,7 @@ function performAttack(
       minDamage: fighter.minDamage,
       maxDamage: fighter.damage,
       tickTimer: 0.08,
-      color: '#ff6b1a',
+      color: fighter.isShapeshifter ? '#e11d48' : '#ff6b1a',
     });
     return;
   }

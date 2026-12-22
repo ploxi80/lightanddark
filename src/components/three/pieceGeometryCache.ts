@@ -421,6 +421,140 @@ function transformSubGroupToStaticParts(spec: SubGroupSpec): PartSpec[] {
   });
 }
 
+const _darkRemapColor = new THREE.Color();
+const _darkRemapHsl = { h: 0, s: 0, l: 0 };
+
+/**
+ * Remaps any Light or Elemental unit material color into an unmistakable Dark-faction
+ * Shapeshifter palette (obsidian gunmetal, shadow-violet cloth, blood-crimson trims & arcane glow)
+ * while preserving relative shading contrast across sculpted body parts.
+ */
+export function remapColorToDarkVersion(
+  hexColor: string,
+  isEmissive: boolean,
+  metalness = 0
+): string {
+  _darkRemapColor.set(hexColor);
+  _darkRemapColor.getHSL(_darkRemapHsl, THREE.SRGBColorSpace);
+  const { h, s, l } = _darkRemapHsl;
+
+  if (isEmissive) {
+    const isWarm = s >= 0.25 && (h < 0.16 || h > 0.92);
+    if (isWarm) {
+      _darkRemapColor.setHSL(
+        0.965,
+        Math.max(0.84, s),
+        Math.min(0.6, Math.max(0.42, l * 0.78)),
+        THREE.SRGBColorSpace
+      );
+    } else {
+      _darkRemapColor.setHSL(
+        0.815,
+        Math.max(0.78, s),
+        Math.min(0.64, Math.max(0.46, l * 0.78)),
+        THREE.SRGBColorSpace
+      );
+    }
+    return `#${_darkRemapColor.getHexString(THREE.SRGBColorSpace)}`;
+  }
+
+  if (metalness >= 0.55) {
+    if (s >= 0.32 && (h < 0.18 || h > 0.9)) {
+      // Gold / brass trims -> dark blood-crimson bronze
+      _darkRemapColor.setHSL(0.96, 0.66, 0.34, THREE.SRGBColorSpace);
+    } else {
+      // Silver / bright steel -> obsidian gunmetal with subtle violet sheen
+      _darkRemapColor.setHSL(
+        0.76,
+        0.26,
+        Math.max(0.14, Math.min(0.3, l * 0.34)),
+        THREE.SRGBColorSpace
+      );
+    }
+    return `#${_darkRemapColor.getHexString(THREE.SRGBColorSpace)}`;
+  }
+
+  if (s >= 0.3) {
+    if (h < 0.17 || h > 0.9) {
+      // Warm feathers / orange / gold -> deep blood-crimson
+      _darkRemapColor.setHSL(
+        0.965,
+        Math.min(0.84, s * 0.94),
+        Math.max(0.16, Math.min(0.36, l * 0.54)),
+        THREE.SRGBColorSpace
+      );
+    } else {
+      // Cool blue / cyan / green -> abyssal shadow-violet / dark plum
+      _darkRemapColor.setHSL(
+        0.785,
+        Math.min(0.68, Math.max(0.42, s * 0.88)),
+        Math.max(0.14, Math.min(0.33, l * 0.52)),
+        THREE.SRGBColorSpace
+      );
+    }
+    return `#${_darkRemapColor.getHexString(THREE.SRGBColorSpace)}`;
+  }
+
+  if (l >= 0.55) {
+    // White / ivory robes, unicorn coat, pale stone -> obsidian charcoal-violet (preserves shading!)
+    _darkRemapColor.setHSL(
+      0.76,
+      0.24,
+      0.14 + (l - 0.55) * 0.32,
+      THREE.SRGBColorSpace
+    );
+    return `#${_darkRemapColor.getHexString(THREE.SRGBColorSpace)}`;
+  }
+
+  // Already mid/dark leather, stone, wood -> deeper shadow-slate
+  _darkRemapColor.setHSL(
+    0.75,
+    Math.min(0.28, s + 0.12),
+    Math.max(0.08, l * 0.58),
+    THREE.SRGBColorSpace
+  );
+  return `#${_darkRemapColor.getHexString(THREE.SRGBColorSpace)}`;
+}
+
+function transformPartSpecToDarkMimic(part: PartSpec): PartSpec {
+  const hasEmissive = Boolean(part.emissive && (part.emissiveIntensity ?? 1) > 0);
+  const metalness = part.metalness ?? 0;
+  return {
+    ...part,
+    color: remapColorToDarkVersion(part.color, hasEmissive, metalness),
+    emissive: hasEmissive && part.emissive
+      ? remapColorToDarkVersion(part.emissive, true, metalness)
+      : part.emissive,
+  };
+}
+
+function transformSubGroupToDarkMimic(spec?: SubGroupSpec): SubGroupSpec | undefined {
+  if (!spec) return undefined;
+  return {
+    ...spec,
+    parts: spec.parts.map(transformPartSpecToDarkMimic),
+  };
+}
+
+function transformBlueprintToDarkMimic(blueprint: UnitBlueprint): UnitBlueprint {
+  return {
+    ...blueprint,
+    staticParts: blueprint.staticParts.map(transformPartSpecToDarkMimic),
+    leftWing: transformSubGroupToDarkMimic(blueprint.leftWing),
+    rightWing: transformSubGroupToDarkMimic(blueprint.rightWing),
+    leftLeg: transformSubGroupToDarkMimic(blueprint.leftLeg),
+    rightLeg: transformSubGroupToDarkMimic(blueprint.rightLeg),
+    backLeftLeg: transformSubGroupToDarkMimic(blueprint.backLeftLeg),
+    backRightLeg: transformSubGroupToDarkMimic(blueprint.backRightLeg),
+    weapon: transformSubGroupToDarkMimic(blueprint.weapon),
+    rune: transformSubGroupToDarkMimic(blueprint.rune),
+    rune2: transformSubGroupToDarkMimic(blueprint.rune2),
+    cape: transformSubGroupToDarkMimic(blueprint.cape),
+    spin: transformSubGroupToDarkMimic(blueprint.spin),
+    outerSpin: transformSubGroupToDarkMimic(blueprint.outerSpin),
+  };
+}
+
 /**
  * Returns the cached, merged PiecePrototype for a given unit type (+ optional Shapeshifter shimmer).
  * Built once per unit type and shared across all instances (e.g. all 7 Knights share 1 prototype).
@@ -443,6 +577,10 @@ export function getPiecePrototype(
     blueprint = buildDarkUnitSpec(unitId, mimicShimmer);
   } else {
     blueprint = buildElementalUnitSpec(unitId);
+  }
+
+  if (mimicShimmer) {
+    blueprint = transformBlueprintToDarkMimic(blueprint);
   }
 
   const staticParts: PartSpec[] = [...blueprint.staticParts];

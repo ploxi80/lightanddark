@@ -26,6 +26,7 @@ import {
   getSharedRingGeometries,
   MergedMeshEntry,
   PiecePrototype,
+  remapColorToDarkVersion,
 } from '../../components/three/pieceGeometryCache';
 import {
   disposeArenaCache,
@@ -2908,5 +2909,68 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(end.fireballRadius).toBeCloseTo(0.45, 4);
     expect(end.fireballIntensity).toBeCloseTo(0, 4);
     expect(end.morphFlash).toBeCloseTo(0, 4);
+  });
+
+  it('remaps all Light and Elemental units copied by the Shapeshifter into unmistakable Dark-faction versions', () => {
+    // 1. Direct palette remap invariants (white armor -> dark obsidian, gold trim -> dark crimson, blue -> violet)
+    const hsl = { h: 0, s: 0, l: 0 };
+    const whiteToDark = new THREE.Color(remapColorToDarkVersion('#f8fafc', false, 0.85));
+    whiteToDark.getHSL(hsl, THREE.SRGBColorSpace);
+    expect(hsl.l).toBeLessThan(0.35);
+
+    const goldToCrimson = new THREE.Color(remapColorToDarkVersion('#e6b84c', false, 0.9));
+    goldToCrimson.getHSL(hsl, THREE.SRGBColorSpace);
+    expect(hsl.h > 0.9 || hsl.h < 0.05).toBe(true);
+    expect(hsl.l).toBeLessThan(0.42);
+
+    const blueToViolet = new THREE.Color(remapColorToDarkVersion('#1d4ed8', false, 0.1));
+    blueToViolet.getHSL(hsl, THREE.SRGBColorSpace);
+    expect(hsl.h).toBeGreaterThan(0.7);
+    expect(hsl.h).toBeLessThan(0.88);
+    expect(hsl.l).toBeLessThan(0.38);
+
+    // 2. Every Light unit (8) and Elemental (4) gets a visibly darker, distinct Dark-mimic prototype
+    const copiableUnits = [
+      'wizard',
+      'djinni',
+      'phoenix',
+      'unicorn',
+      'golem',
+      'valkyrie',
+      'archer',
+      'knight',
+      ...ELEMENTAL_IDS,
+    ] as const;
+
+    const avgProtoLuminance = (proto: PiecePrototype) => {
+      let sum = 0;
+      let count = 0;
+      const visit = (meshes?: MergedMeshEntry[]) => {
+        if (!meshes) return;
+        for (const m of meshes) {
+          const col = m.geometry.getAttribute('color');
+          if (!col) continue;
+          for (let i = 0; i < col.count; i++) {
+            sum += col.getX(i) * 0.3 + col.getY(i) * 0.59 + col.getZ(i) * 0.11;
+            count++;
+          }
+        }
+      };
+      visit(proto.staticMeshes);
+      visit(proto.leftWing?.meshes);
+      visit(proto.rightWing?.meshes);
+      visit(proto.weapon?.meshes);
+      visit(proto.cape?.meshes);
+      visit(proto.spin?.meshes);
+      return sum / Math.max(1, count);
+    };
+
+    for (const id of copiableUnits) {
+      const std = getPiecePrototype(id, false, false);
+      const darkMimic = getPiecePrototype(id, true, false);
+      expect(darkMimic).not.toBe(std);
+      expect(getPiecePrototype(id, true, false)).toBe(darkMimic);
+      expect(avgProtoLuminance(darkMimic)).toBeLessThan(avgProtoLuminance(std) * 0.78);
+    }
   });
 });
