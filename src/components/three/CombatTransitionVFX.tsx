@@ -56,8 +56,6 @@ export const CombatTransitionVFX: React.FC = () => {
   const rightBeamRef = useRef<THREE.Mesh>(null);
   const clashFlashRingRef = useRef<THREE.Mesh>(null);
   const clashLightRef = useRef<THREE.PointLight>(null);
-  const leftLightRef = useRef<THREE.PointLight>(null);
-  const rightLightRef = useRef<THREE.PointLight>(null);
   const sparkPointsRef = useRef<THREE.Points>(null);
   const elementalGroupRef = useRef<THREE.Group>(null);
 
@@ -238,8 +236,6 @@ export const CombatTransitionVFX: React.FC = () => {
 
   useEffect(() => {
     if (!active) {
-      if (leftLightRef.current) leftLightRef.current.intensity = 0;
-      if (rightLightRef.current) rightLightRef.current.intensity = 0;
       if (clashLightRef.current) clashLightRef.current.intensity = 0;
     }
   }, [active]);
@@ -351,17 +347,7 @@ export const CombatTransitionVFX: React.FC = () => {
       rightBeamRef.current.scale.set(1, Math.max(0.05, rightPose.y / 1.45), 1);
     }
 
-    // Dynamic lights
-    if (leftLightRef.current) {
-      leftLightRef.current.position.set(leftPose.x, leftPose.y + 0.65, leftPose.z + 0.5);
-      leftLightRef.current.intensity = 1.1 + sample.ascendEased * 2.2;
-    }
-    if (rightLightRef.current) {
-      rightLightRef.current.position.set(rightPose.x, rightPose.y + 0.65, rightPose.z + 0.5);
-      rightLightRef.current.intensity = 1.1 + sample.ascendEased * 2.2;
-    }
-
-    // Clash impact shockwave ring & flash light right between the two combatants
+    // Clash impact shockwave ring & single unified dynamic duel/clash light (keeps Board PointLight count low!)
     const clashCenterY = COMBAT_DUEL_LIFT_Y + 0.55;
     if (clashFlashRingRef.current) {
       if (sample.stage === 'clash' && sample.clashT < 0.45) {
@@ -380,9 +366,9 @@ export const CombatTransitionVFX: React.FC = () => {
       if (sample.stage === 'clash') {
         const burst = Math.max(0, 1 - sample.clashT / 0.35);
         const portalBloom = sample.flashT * 8.5;
-        clashLightRef.current.intensity = burst * 7.5 + 0.8 + portalBloom;
+        clashLightRef.current.intensity = burst * 7.5 + 1.8 + portalBloom;
       } else {
-        clashLightRef.current.intensity = sample.ascendEased * 1.4;
+        clashLightRef.current.intensity = 0.9 + sample.ascendEased * 2.4;
       }
     }
 
@@ -502,10 +488,8 @@ export const CombatTransitionVFX: React.FC = () => {
         dispose={null}
       />
 
-      {/* Permanently mounted dramatic lights (intensity=0 when idle -> 0 shader recompiles on first attack!) */}
-      <pointLight ref={leftLightRef} color={leftColor} intensity={0} distance={6.5} decay={2} />
-      <pointLight ref={rightLightRef} color={rightColor} intensity={0} distance={6.5} decay={2} />
-      <pointLight ref={clashLightRef} color="#fffbeb" intensity={0} distance={9} decay={2} />
+      {/* Single permanently mounted clash/ascension light (intensity=0 when idle -> minimal board PointLights & 0 shader recompiles!) */}
+      <pointLight ref={clashLightRef} color="#fffbeb" intensity={0} distance={10} decay={2} />
 
       {/* Spiraling / bursting energy sparks */}
       <points

@@ -37,6 +37,7 @@ export interface PieceFigureProps {
   isInvulnerable?: boolean;
   mimicShimmer?: boolean;
   showPedestal?: boolean;
+  disableRaycast?: boolean;
   scale?: number;
   animSeed?: number;
   cooldownRatio?: number; // 0 (ready) .. 1 (cooling)
@@ -44,22 +45,28 @@ export interface PieceFigureProps {
   combatAnimRef?: React.MutableRefObject<CombatFighterAnimState>;
 }
 
-const MergedMeshList: React.FC<{ meshes: MergedMeshEntry[]; transparentRenderOrder?: number }> =
-  React.memo(({ meshes, transparentRenderOrder = 0 }) => (
-    <>
-      {meshes.map((entry, idx) => (
-        <mesh
-          key={idx}
-          geometry={entry.geometry}
-          material={entry.material}
-          castShadow={entry.castShadow}
-          receiveShadow={entry.receiveShadow}
-          renderOrder={entry.material.transparent ? transparentRenderOrder : 0}
-          dispose={null}
-        />
-      ))}
-    </>
-  ));
+const NOOP_RAYCAST = () => null;
+
+const MergedMeshList: React.FC<{
+  meshes: MergedMeshEntry[];
+  transparentRenderOrder?: number;
+  disableRaycast?: boolean;
+}> = React.memo(({ meshes, transparentRenderOrder = 0, disableRaycast = false }) => (
+  <>
+    {meshes.map((entry, idx) => (
+      <mesh
+        key={idx}
+        geometry={entry.geometry}
+        material={entry.material}
+        castShadow={entry.castShadow}
+        receiveShadow={entry.receiveShadow}
+        renderOrder={entry.material.transparent ? transparentRenderOrder : 0}
+        raycast={disableRaycast ? NOOP_RAYCAST : undefined}
+        dispose={null}
+      />
+    ))}
+  </>
+));
 
 const IGNORE_BOARD_RAYCAST_USERDATA = { ignoreBoardRaycast: true } as const;
 
@@ -86,6 +93,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
     isInvulnerable = false,
     mimicShimmer = false,
     showPedestal = true,
+    disableRaycast = false,
     scale = 1,
     animSeed = 0,
     cooldownRatio,
@@ -368,6 +376,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={pedestalShadow.material}
             position={[0, 0.004, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            raycast={disableRaycast ? NOOP_RAYCAST : undefined}
             userData={IGNORE_BOARD_RAYCAST_USERDATA}
             dispose={null}
           />
@@ -376,11 +385,12 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
         {/* Ornate Cached Pedestal (shared across all pieces of each faction) */}
         {showPedestal && pedestal && (
           <group position={[0, 0.055, 0]}>
-            <MergedMeshList meshes={pedestal.baseMeshes} />
+            <MergedMeshList meshes={pedestal.baseMeshes} disableRaycast={disableRaycast} />
             <mesh
               geometry={pedestal.rimGeometry}
               material={selected ? pedestal.selectedRimMaterial : pedestal.rimMaterial}
               position={[0, 0.05, 0]}
+              raycast={disableRaycast ? NOOP_RAYCAST : undefined}
               dispose={null}
             />
             {hpMat && (
@@ -389,6 +399,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 material={hpMat}
                 position={[0, 0.064, 0]}
                 rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+                raycast={disableRaycast ? NOOP_RAYCAST : undefined}
                 dispose={null}
               />
             )}
@@ -472,6 +483,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={selectionMat}
             position={[0, 0.03, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            raycast={disableRaycast ? NOOP_RAYCAST : undefined}
             userData={IGNORE_BOARD_RAYCAST_USERDATA}
             dispose={null}
           />
@@ -483,6 +495,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             <MergedMeshList
               meshes={proto.staticMeshes}
               transparentRenderOrder={!showPedestal ? 12 : 0}
+              disableRaycast={disableRaycast}
             />
 
             {proto.leftWing && (
@@ -490,6 +503,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.leftWing.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -498,6 +512,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.rightWing.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -506,6 +521,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.leftLeg.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -514,6 +530,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.rightLeg.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -526,6 +543,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.backLeftLeg.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -538,6 +556,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.backRightLeg.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -546,6 +565,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.weapon.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -554,6 +574,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.cape.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -562,6 +583,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.rune.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -570,6 +592,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.rune2.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -578,6 +601,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.spin.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -586,6 +610,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 <MergedMeshList
                   meshes={proto.outerSpin.meshes}
                   transparentRenderOrder={!showPedestal ? 12 : 0}
+                  disableRaycast={disableRaycast}
                 />
               </group>
             )}
@@ -626,6 +651,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             geometry={imprisonCage.geometry}
             material={imprisonCage.material}
             position={[0, 0.62, 0]}
+            raycast={disableRaycast ? NOOP_RAYCAST : undefined}
             dispose={null}
           />
         )}

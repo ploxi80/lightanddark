@@ -18,6 +18,128 @@ interface BoardHUDProps {
   connectedGamepads?: number[];
 }
 
+/**
+ * Isolated Hover/Selected Unit & Tile Inspector card.
+ * Subscribes independently to `hoveredTile` so sweeping the cursor across the 81 board squares
+ * causes ZERO re-renders of the top bar, luminance bar, settings bar, or battle log!
+ */
+const BoardInspectorCard: React.FC = React.memo(() => {
+  const hoveredTile = useArchonStore((s) => s.hoveredTile);
+  const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
+  const pieces = useArchonStore((s) => s.pieces);
+  const luminancePhase = useArchonStore((s) => s.luminancePhase);
+  const homePpDrain = useArchonStore((s) => s.homePpDrain);
+
+  const inspectCoord = hoveredTile;
+  const inspectedTile = inspectCoord ? getTile(inspectCoord.col, inspectCoord.row) : null;
+  const inspectedPiece = inspectCoord
+    ? getPieceAt(pieces, inspectCoord.col, inspectCoord.row)
+    : pieces.find((p) => p.id === selectedPieceId);
+
+  if (inspectedPiece) {
+    const def = getUnitDef(inspectedPiece.unitId);
+    const tile = getTile(inspectedPiece.col, inspectedPiece.row);
+    const hp = getPieceCombatHp(inspectedPiece, tile, luminancePhase, homePpDrain);
+    return (
+      <div
+        className={`rounded-2xl p-3.5 ${
+          inspectedPiece.faction === 'light' ? 'panel-light' : 'panel-dark'
+        }`}
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="font-display font-bold text-base text-alabaster flex items-center gap-1.5">
+              {def.name}
+              {inspectedPiece.imprisoned && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 text-sky-200 font-sans">
+                  Imprisoned
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-300">
+              Feld {tile.label} {tile.isPowerPoint ? '• ★ Power Point' : ''}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-sm font-bold text-emerald-300">
+              {hp.startHp} / {hp.maxHp} HP
+            </div>
+            <div className="text-[10px] text-amber-300">
+              Farbbonus +{hp.bonus} HP
+            </div>
+          </div>
+        </div>
+
+        {/* HP bar */}
+        <div className="w-full h-1.5 bg-black/50 rounded-full overflow-hidden mt-2">
+          <div
+            className="h-full bg-gradient-to-r from-emerald-500 to-lime-300 transition-all"
+            style={{ width: `${Math.min(100, (hp.startHp / hp.maxHp) * 100)}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[11px] text-slate-200">
+          <div className="bg-black/30 rounded-lg px-2 py-1">
+            <div className="text-[9px] text-slate-400 uppercase">Bewegung</div>
+            <div className="font-semibold capitalize">
+              {def.moveType} {def.moveRange}
+            </div>
+          </div>
+          <div className="bg-black/30 rounded-lg px-2 py-1">
+            <div className="text-[9px] text-slate-400 uppercase">Waffe</div>
+            <div className="font-semibold truncate">{def.weaponName}</div>
+          </div>
+          <div className="bg-black/30 rounded-lg px-2 py-1">
+            <div className="text-[9px] text-slate-400 uppercase">Schaden</div>
+            <div className="font-semibold">
+              {def.minDamage ? `${def.minDamage}-${def.damage}` : def.damage}
+            </div>
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-300/90 mt-2 leading-snug">
+          {def.description}
+        </p>
+      </div>
+    );
+  }
+
+  if (inspectedTile) {
+    return (
+      <div className="panel-glass rounded-2xl p-3 text-xs">
+        <div className="font-display font-bold text-amber-200 flex items-center justify-between">
+          <span>
+            Feld {inspectedTile.label}{' '}
+            {inspectedTile.isPowerPoint ? '★ Power Point' : ''}
+          </span>
+          <span className="text-[10px] uppercase text-slate-300 font-sans">
+            {inspectedTile.type === 'light'
+              ? 'Permanent Hell'
+              : inspectedTile.type === 'dark'
+              ? 'Permanent Dunkel'
+              : `Shifting (${getTileLuminance(inspectedTile, luminancePhase)}/5)`}
+          </span>
+        </div>
+        <div className="mt-1.5 flex justify-between text-[11px] text-slate-300">
+          <span>
+            Light Bonus: +
+            {getColorBonus('light', inspectedTile, luminancePhase, homePpDrain)} HP
+          </span>
+          <span>
+            Dark Bonus: +
+            {getColorBonus('dark', inspectedTile, luminancePhase, homePpDrain)} HP
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel-glass rounded-xl px-3 py-2 text-[11px] text-slate-400">
+      Wähle eine eigene Figur zum Ziehen oder fahre über ein Feld für Details.
+    </div>
+  );
+});
+
 export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) => {
   const phase = useArchonStore((s) => s.phase);
   const currentTurn = useArchonStore((s) => s.currentTurn);
@@ -27,9 +149,6 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
   const pendingPeakReverse = useArchonStore((s) => s.pendingPeakReverse);
   const pieces = useArchonStore((s) => s.pieces);
   const spellsUsed = useArchonStore((s) => s.spellsUsed);
-  const homePpDrain = useArchonStore((s) => s.homePpDrain);
-  const hoveredTile = useArchonStore((s) => s.hoveredTile);
-  const selectedPieceId = useArchonStore((s) => s.selectedPieceId);
   const logs = useArchonStore((s) => s.logs);
   const aiThinking = useArchonStore((s) => s.aiThinking);
   const turnBannerSeq = useArchonStore((s) => s.turnBannerSeq);
@@ -42,13 +161,6 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
   const lightLiving = getLivingPieces(pieces, 'light').length;
   const darkLiving = getLivingPieces(pieces, 'dark').length;
   const canCast = isHumanTurn() && canFactionCastAnySpell(pieces, currentTurn, spellsUsed);
-
-  const inspectCoord = hoveredTile;
-  const inspectedTile = inspectCoord ? getTile(inspectCoord.col, inspectCoord.row) : null;
-  const inspectedPiece =
-    inspectCoord
-      ? getPieceAt(pieces, inspectCoord.col, inspectCoord.row)
-      : pieces.find((p) => p.id === selectedPieceId);
 
   const isLightTurn = currentTurn === 'light';
 
@@ -153,106 +265,9 @@ export const BoardHUD: React.FC<BoardHUDProps> = ({ connectedGamepads = [] }) =>
 
       {/* Bottom Area: Unit Inspector + Spell Button + Action Log */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2 sm:gap-3">
-        {/* Left: Hover / Selected Unit Inspector Card */}
+        {/* Left: Hover / Selected Unit Inspector Card (isolated from rest of BoardHUD!) */}
         <div className="pointer-events-auto w-full sm:w-72 md:w-80">
-          {inspectedPiece ? (
-            (() => {
-              const def = getUnitDef(inspectedPiece.unitId);
-              const tile = getTile(inspectedPiece.col, inspectedPiece.row);
-              const hp = getPieceCombatHp(inspectedPiece, tile, luminancePhase, homePpDrain);
-              return (
-                <div
-                  className={`rounded-2xl p-3.5 ${
-                    inspectedPiece.faction === 'light' ? 'panel-light' : 'panel-dark'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="font-display font-bold text-base text-alabaster flex items-center gap-1.5">
-                        {def.name}
-                        {inspectedPiece.imprisoned && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/25 border border-sky-400/50 text-sky-200 font-sans">
-                            Imprisoned
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-300">
-                        Feld {tile.label} {tile.isPowerPoint ? '• ★ Power Point' : ''}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-sm font-bold text-emerald-300">
-                        {hp.startHp} / {hp.maxHp} HP
-                      </div>
-                      <div className="text-[10px] text-amber-300">
-                        Farbbonus +{hp.bonus} HP
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* HP bar */}
-                  <div className="w-full h-1.5 bg-black/50 rounded-full overflow-hidden mt-2">
-                    <div
-                      className="h-full bg-gradient-to-r from-emerald-500 to-lime-300 transition-all"
-                      style={{ width: `${Math.min(100, (hp.startHp / hp.maxHp) * 100)}%` }}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[11px] text-slate-200">
-                    <div className="bg-black/30 rounded-lg px-2 py-1">
-                      <div className="text-[9px] text-slate-400 uppercase">Bewegung</div>
-                      <div className="font-semibold capitalize">
-                        {def.moveType} {def.moveRange}
-                      </div>
-                    </div>
-                    <div className="bg-black/30 rounded-lg px-2 py-1">
-                      <div className="text-[9px] text-slate-400 uppercase">Waffe</div>
-                      <div className="font-semibold truncate">{def.weaponName}</div>
-                    </div>
-                    <div className="bg-black/30 rounded-lg px-2 py-1">
-                      <div className="text-[9px] text-slate-400 uppercase">Schaden</div>
-                      <div className="font-semibold">
-                        {def.minDamage ? `${def.minDamage}-${def.damage}` : def.damage}
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-slate-300/90 mt-2 leading-snug">
-                    {def.description}
-                  </p>
-                </div>
-              );
-            })()
-          ) : inspectedTile ? (
-            <div className="panel-glass rounded-2xl p-3 text-xs">
-              <div className="font-display font-bold text-amber-200 flex items-center justify-between">
-                <span>
-                  Feld {inspectedTile.label}{' '}
-                  {inspectedTile.isPowerPoint ? '★ Power Point' : ''}
-                </span>
-                <span className="text-[10px] uppercase text-slate-300 font-sans">
-                  {inspectedTile.type === 'light'
-                    ? 'Permanent Hell'
-                    : inspectedTile.type === 'dark'
-                    ? 'Permanent Dunkel'
-                    : `Shifting (${getTileLuminance(inspectedTile, luminancePhase)}/5)`}
-                </span>
-              </div>
-              <div className="mt-1.5 flex justify-between text-[11px] text-slate-300">
-                <span>
-                  Light Bonus: +
-                  {getColorBonus('light', inspectedTile, luminancePhase, homePpDrain)} HP
-                </span>
-                <span>
-                  Dark Bonus: +
-                  {getColorBonus('dark', inspectedTile, luminancePhase, homePpDrain)} HP
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="panel-glass rounded-xl px-3 py-2 text-[11px] text-slate-400">
-              Wähle eine eigene Figur zum Ziehen oder fahre über ein Feld für Details.
-            </div>
-          )}
+          <BoardInspectorCard />
         </div>
 
         {/* Center: Cast Spell Action Button */}

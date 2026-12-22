@@ -69,13 +69,6 @@ const LightTurnEmblem: React.FC = () => (
         <stop offset="78%" stopColor="#f59e0b" />
         <stop offset="100%" stopColor="#78350f" />
       </radialGradient>
-      <filter id="lightEmblemGlow" x="-35%" y="-35%" width="170%" height="170%">
-        <feGaussianBlur stdDeviation="3.2" result="blur" />
-        <feMerge>
-          <feMergeNode in="blur" />
-          <feMergeNode in="SourceGraphic" />
-        </feMerge>
-      </filter>
     </defs>
 
     {/* Outer Rotating Arcane Solar Halo */}
@@ -121,7 +114,7 @@ const LightTurnEmblem: React.FC = () => (
     </g>
 
     {/* 4 Diagonal Faceted Solar Rays */}
-    <g filter="url(#lightEmblemGlow)">
+    <g>
       {[45, 135, 225, 315].map((deg) => (
         <polygon
           key={deg}
@@ -135,7 +128,7 @@ const LightTurnEmblem: React.FC = () => (
     </g>
 
     {/* 4 Cardinal Long Solar Lances */}
-    <g filter="url(#lightEmblemGlow)">
+    <g>
       {[0, 90, 180, 270].map((deg) => (
         <g key={deg} transform={`rotate(${deg})`}>
           <polygon
@@ -158,7 +151,6 @@ const LightTurnEmblem: React.FC = () => (
       fill="#1b1408"
       stroke="#fde047"
       strokeWidth="2.4"
-      filter="url(#lightEmblemGlow)"
     />
     <circle cx="0" cy="0" r="16.5" fill="url(#lightCoreGrad)" stroke="#fffbeb" strokeWidth="1.1" />
     <polygon
@@ -194,13 +186,6 @@ const DarkTurnEmblem: React.FC = () => (
         <stop offset="75%" stopColor="#be123c" />
         <stop offset="100%" stopColor="#3b0764" />
       </radialGradient>
-      <filter id="darkEmblemGlow" x="-35%" y="-35%" width="170%" height="170%">
-        <feGaussianBlur stdDeviation="3.4" result="blur" />
-        <feMerge>
-          <feMergeNode in="blur" />
-          <feMergeNode in="SourceGraphic" />
-        </feMerge>
-      </filter>
     </defs>
 
     {/* Outer Counter-Rotating Shadow Rune Ring */}
@@ -234,7 +219,7 @@ const DarkTurnEmblem: React.FC = () => (
     </g>
 
     {/* 4 Gothic Obsidian/Crimson Shadow Thorns */}
-    <g filter="url(#darkEmblemGlow)">
+    <g>
       {[0, 90, 180, 270].map((deg) => (
         <polygon
           key={deg}
@@ -272,12 +257,11 @@ const DarkTurnEmblem: React.FC = () => (
       stroke="#ffe4e6"
       strokeWidth="1.2"
       strokeLinejoin="round"
-      filter="url(#darkEmblemGlow)"
       transform="rotate(-14)"
     />
 
     {/* Crimson Eclipse Diamond / Arcane Star nestled inside the crescent */}
-    <g transform="translate(11, -1)" filter="url(#darkEmblemGlow)">
+    <g transform="translate(11, -1)">
       <polygon
         points="0,-16 4.4,-4.4 16,0 4.4,4.4 0,16 -4.4,4.4 -16,0 -4.4,-4.4"
         fill="url(#darkEclipseCore)"

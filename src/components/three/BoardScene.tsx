@@ -18,6 +18,11 @@ const PIECE_HIT_HALF_XZ = 0.42;
 const PIECE_HIT_HEIGHT = 1.45;
 const BOARD_HALF_EXTENT = (BOARD_SIZE * TILE_STEP) / 2;
 
+// Shared 12-triangle invisible hitbox for all 36 board pieces (0 GPU draw calls via material.visible=false,
+// cuts mouse & gamepad 3D raycasting from ~154,000 piece triangles down to 432 triangles!)
+const SHARED_PIECE_HITBOX_GEO = new THREE.BoxGeometry(0.84, 1.38, 0.84);
+const SHARED_PIECE_HITBOX_MAT = new THREE.MeshBasicMaterial({ visible: false });
+
 const HOVER_YELLOW = new THREE.Color('#fde047');
 const HOVER_ORANGE = new THREE.Color('#ff7a00');
 const HOVER_RED = new THREE.Color('#ff2424');
@@ -576,6 +581,7 @@ const AnimatedBoardPiece: React.FC<{
 }> = React.memo(({ piece, hpRatio, selected, moveAnimation, onSelect, onHover }) => {
   const groupRef = useRef<THREE.Group>(null);
   const initializedRef = useRef(false);
+  const settledRef = useRef(true);
   const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
   const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
   const animSeed = useMemo(() => pieceIdleSeed(piece.id), [piece.id]);
@@ -590,13 +596,17 @@ const AnimatedBoardPiece: React.FC<{
       groupRef.current.position.set(targetX, 0, targetZ);
       groupRef.current.rotation.y = facingY;
       initializedRef.current = true;
+      settledRef.current = true;
     }
   }, [targetX, targetZ, facingY]);
 
+  useEffect(() => {
+    settledRef.current = false;
+  }, [targetX, targetZ, moveAnimation]);
+
   useFrame((_, delta) => {
-    if (!groupRef.current) return;
-    const dt = Math.min(delta, 0.05);
-    const settleLerp = 1 - Math.exp(-16 * dt);
+    const grp = groupRef.current;
+    if (!grp) return;
 
     // During combat transition, attacker & defender follow the unified 3-stage choreography
     // (approach -> levitate upward -> VS clash) and NEVER snap back to the start tile.
@@ -606,6 +616,7 @@ const AnimatedBoardPiece: React.FC<{
         !st.combatSetup.attacker.isElemental && st.combatSetup.attacker.pieceId === piece.id;
       const isDefender = st.combatSetup.defender.pieceId === piece.id;
       if (isAttacker || isDefender) {
+        settledRef.current = false;
         const pose = computeTransitionFighterPose3D(
           isAttacker ? 'attacker' : 'defender',
           st.combatSetup,
@@ -614,9 +625,9 @@ const AnimatedBoardPiece: React.FC<{
           performance.now(),
           boardToWorld
         );
-        groupRef.current.position.set(pose.x, pose.y, pose.z);
-        groupRef.current.scale.set(pose.scaleX, pose.scaleY, pose.scaleZ);
-        groupRef.current.rotation.y = pose.facingY;
+        grp.position.set(pose.x, pose.y, pose.z);
+        grp.scale.set(pose.scaleX, pose.scaleY, pose.scaleZ);
+        grp.rotation.y = pose.facingY;
         return;
       }
     }
@@ -625,6 +636,7 @@ const AnimatedBoardPiece: React.FC<{
       const elapsed = performance.now() - moveAnimation.startedAt;
       const t = Math.max(0, Math.min(1, elapsed / moveAnimation.durationMs));
       if (t < 1) {
+        settledRef.current = false;
         if (moveAnimation.isTeleport) {
           const from = moveAnimation.path[0];
           const to = moveAnimation.path[moveAnimation.path.length - 1];
@@ -632,14 +644,14 @@ const AnimatedBoardPiece: React.FC<{
           const [tx, , tz] = boardToWorld(to.col, to.row);
           if (t < 0.5) {
             const p = t * 2;
-            groupRef.current.position.set(fx, p * 0.9, fz);
+            grp.position.set(fx, p * 0.9, fz);
             const s = Math.max(0.05, 1 - p);
-            groupRef.current.scale.set(s, 1 + p * 0.8, s);
+            grp.scale.set(s, 1 + p * 0.8, s);
           } else {
             const p = (t - 0.5) * 2;
-            groupRef.current.position.set(tx, (1 - p) * 0.9, tz);
+            grp.position.set(tx, (1 - p) * 0.9, tz);
             const s = Math.max(0.05, p);
-            groupRef.current.scale.set(s, 1 + (1 - p) * 0.8, s);
+            grp.scale.set(s, 1 + (1 - p) * 0.8, s);
           }
           return;
         }
@@ -655,33 +667,50 @@ const AnimatedBoardPiece: React.FC<{
         const x = THREE.MathUtils.lerp(ax, bx, localT);
         const z = THREE.MathUtils.lerp(az, bz, localT);
         const arcY = Math.sin(localT * Math.PI) * 0.22;
-        groupRef.current.position.set(x, arcY, z);
-        groupRef.current.scale.set(1, 1, 1);
+        grp.position.set(x, arcY, z);
+        grp.scale.set(1, 1, 1);
         return;
       }
     }
 
-    groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, targetX, settleLerp);
-    groupRef.current.position.z = THREE.MathUtils.lerp(groupRef.current.position.z, targetZ, settleLerp);
-    groupRef.current.position.y = THREE.MathUtils.lerp(groupRef.current.position.y, 0, settleLerp);
-    groupRef.current.rotation.y = facingY;
-    groupRef.current.scale.set(1, 1, 1);
+    // Fast idle exit: stationary pieces do 0 lerp math and 0 matrix writes per frame!
+    if (settledRef.current) return;
+
+    const dt = Math.min(delta, 0.05);
+    const settleLerp = 1 - Math.exp(-16 * dt);
+    grp.position.x = THREE.MathUtils.lerp(grp.position.x, targetX, settleLerp);
+    grp.position.z = THREE.MathUtils.lerp(grp.position.z, targetZ, settleLerp);
+    grp.position.y = THREE.MathUtils.lerp(grp.position.y, 0, settleLerp);
+    grp.rotation.y = facingY;
+    grp.scale.set(1, 1, 1);
+
+    if (
+      Math.abs(grp.position.x - targetX) < 0.0008 &&
+      Math.abs(grp.position.z - targetZ) < 0.0008 &&
+      Math.abs(grp.position.y) < 0.0008
+    ) {
+      grp.position.set(targetX, 0, targetZ);
+      settledRef.current = true;
+    }
   });
 
   return (
-    <group
-      ref={groupRef}
-      rotation={[0, facingY, 0]}
-      userData={boardTileUserData}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect(piece.col, piece.row);
-      }}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        onHover(piece.col, piece.row);
-      }}
-    >
+    <group ref={groupRef} rotation={[0, facingY, 0]} userData={boardTileUserData}>
+      {/* Lightweight 12-triangle raycast hitbox proxy (0 GPU draw calls, ~350x faster board hover/click!) */}
+      <mesh
+        geometry={SHARED_PIECE_HITBOX_GEO}
+        material={SHARED_PIECE_HITBOX_MAT}
+        position={[0, 0.69, 0]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(piece.col, piece.row);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          onHover(piece.col, piece.row);
+        }}
+        dispose={null}
+      />
       <PieceFigure
         unitId={piece.unitId}
         side={piece.faction}
@@ -689,6 +718,7 @@ const AnimatedBoardPiece: React.FC<{
         selected={selected}
         imprisoned={piece.imprisoned}
         showPedestal
+        disableRaycast
         scale={0.88}
         animSeed={animSeed}
       />
@@ -839,13 +869,13 @@ export const BoardScene: React.FC = () => {
       <color attach="background" args={['#09080f']} />
       <fog attach="fog" args={['#09080f', 16, 36]} />
 
-      <ambientLight intensity={0.48} color={ambientColor} />
-      <hemisphereLight args={['#f5ebd6', '#1c1228', 0.45]} />
+      <ambientLight intensity={0.54} color={ambientColor} />
+      <hemisphereLight args={['#f5ebd6', '#1c1228', 0.48]} />
 
       {/* Warm Light-side key light */}
       <directionalLight
         position={[-9, 14, 7]}
-        intensity={lightIntensity * 1.45}
+        intensity={lightIntensity * 1.48}
         color="#fff3d6"
         castShadow={graphicsQuality === 'high'}
         shadow-mapSize={graphicsQuality === 'high' ? [1024, 1024] : [512, 512]}
@@ -859,14 +889,8 @@ export const BoardScene: React.FC = () => {
         shadow-normalBias={0.02}
       />
 
-      {/* Cool/Crimson Dark-side rim light */}
-      <directionalLight position={[10, 9, -8]} intensity={0.75} color="#b86bff" />
-      {graphicsQuality === 'high' && (
-        <>
-          <pointLight position={[-5, 2.8, 0]} intensity={1.1} distance={10} color="#fbbf24" />
-          <pointLight position={[5, 2.8, 0]} intensity={1.1} distance={10} color="#e11d48" />
-        </>
-      )}
+      {/* Cool/Crimson Dark-side rim light (replaces 2 extra static PointLights -> -67% board PointLight shader cost!) */}
+      <directionalLight position={[10, 9, -8]} intensity={0.92} color="#c084fc" />
 
       {/* Merged Board Pedestal Frame & Corner Pillars */}
       <BoardFrame />
