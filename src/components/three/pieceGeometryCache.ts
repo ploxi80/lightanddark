@@ -101,6 +101,9 @@ const pedestalCache = new Map<string, PedestalPrototype>();
 const ownedGeometries: THREE.BufferGeometry[] = [];
 const ownedMaterials: THREE.Material[] = [];
 
+export const ARENA_PROJECTILE_AIM_WORLD_Y = 0.78;
+export const ARENA_MELEE_AIM_WORLD_Y = 0.72;
+
 let sharedHpRingGeo: THREE.RingGeometry | null = null;
 let sharedArenaHpRingGeo: THREE.RingGeometry | null = null;
 let sharedArenaHpTrackMat: THREE.MeshBasicMaterial | null = null;
@@ -110,6 +113,12 @@ let sharedArenaAimChevronBorderMat: THREE.MeshBasicMaterial | null = null;
 let sharedArenaAimChevronLightMat: THREE.MeshBasicMaterial | null = null;
 let sharedArenaAimChevronDarkMat: THREE.MeshBasicMaterial | null = null;
 let sharedArenaAimChevronElemMat: THREE.MeshBasicMaterial | null = null;
+let sharedArenaAimTrailGeo: THREE.BufferGeometry | null = null;
+let sharedArenaAimTrailBorderGeo: THREE.BufferGeometry | null = null;
+let sharedArenaAimTrailBorderMat: THREE.ShaderMaterial | null = null;
+let sharedArenaAimTrailLightMat: THREE.ShaderMaterial | null = null;
+let sharedArenaAimTrailDarkMat: THREE.ShaderMaterial | null = null;
+let sharedArenaAimTrailElemMat: THREE.ShaderMaterial | null = null;
 let sharedCdRingGeo: THREE.RingGeometry | null = null;
 let sharedSelectionRingGeo: THREE.RingGeometry | null = null;
 let sharedInvulnSphereGeo: THREE.SphereGeometry | null = null;
@@ -575,6 +584,105 @@ function createAimChevronGeometry(
   return geo;
 }
 
+interface AimTrailDashSpec {
+  z0: number;
+  z1: number;
+  halfWidth: number;
+  fadeStart: number;
+  fadeEnd: number;
+}
+
+const AIM_TRAIL_DASHES: readonly AimTrailDashSpec[] = [
+  { z0: 1.12, z1: 1.44, halfWidth: 0.044, fadeStart: 0.8, fadeEnd: 0.66 },
+  { z0: 1.6, z1: 1.9, halfWidth: 0.038, fadeStart: 0.58, fadeEnd: 0.45 },
+  { z0: 2.06, z1: 2.34, halfWidth: 0.032, fadeStart: 0.37, fadeEnd: 0.25 },
+  { z0: 2.5, z1: 2.76, halfWidth: 0.026, fadeStart: 0.18, fadeEnd: 0.06 },
+];
+
+/**
+ * Builds a single merged XZ-plane (y = 0, normal +Y) fading dash trail along local +Z
+ * with per-vertex `aFade` opacity falloff for ranged fighters at exact projectile height.
+ */
+function createAimTrailGeometry(
+  dashes: readonly AimTrailDashSpec[],
+  padZ = 0,
+  padWidth = 0
+): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const vertCount = dashes.length * 6;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const fades = new Float32Array(vertCount);
+
+  let pIdx = 0;
+  let fIdx = 0;
+
+  const pushVert = (x: number, z: number, fade: number) => {
+    positions[pIdx] = x;
+    positions[pIdx + 1] = 0;
+    positions[pIdx + 2] = z;
+    normals[pIdx] = 0;
+    normals[pIdx + 1] = 1;
+    normals[pIdx + 2] = 0;
+    pIdx += 3;
+    fades[fIdx++] = fade;
+  };
+
+  for (const d of dashes) {
+    const z0 = d.z0 - padZ;
+    const z1 = d.z1 + padZ;
+    const backW = d.halfWidth + padWidth;
+    const frontW = d.halfWidth * 0.72 + padWidth;
+
+    // Triangle 1: BL -> FL -> FR (CCW from +Y)
+    pushVert(-backW, z0, d.fadeStart);
+    pushVert(-frontW, z1, d.fadeEnd);
+    pushVert(frontW, z1, d.fadeEnd);
+    // Triangle 2: BL -> FR -> BR (CCW from +Y)
+    pushVert(-backW, z0, d.fadeStart);
+    pushVert(frontW, z1, d.fadeEnd);
+    pushVert(backW, z0, d.fadeStart);
+  }
+
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('aFade', new THREE.BufferAttribute(fades, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Lightweight GPU shader material for the 3D fading ranged aiming trail (0 per-frame allocations).
+ */
+function createAimTrailMaterial(color: string, baseOpacity: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: baseOpacity },
+    },
+    vertexShader: `
+      attribute float aFade;
+      varying float vFade;
+      void main() {
+        vFade = aFade;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vFade;
+      void main() {
+        gl_FragColor = vec4(uColor, uOpacity * vFade);
+      }
+    `,
+  });
+}
+
 /**
  * Shared cached radial progress rings & effect geometries (ZERO per-frame geometry allocation!).
  */
@@ -649,6 +757,30 @@ export function getSharedRingGeometries() {
     });
     ownedMaterials.push(sharedArenaAimChevronElemMat);
   }
+  if (!sharedArenaAimTrailBorderGeo) {
+    sharedArenaAimTrailBorderGeo = createAimTrailGeometry(AIM_TRAIL_DASHES, 0.02, 0.02);
+    ownedGeometries.push(sharedArenaAimTrailBorderGeo);
+  }
+  if (!sharedArenaAimTrailGeo) {
+    sharedArenaAimTrailGeo = createAimTrailGeometry(AIM_TRAIL_DASHES, 0, 0);
+    ownedGeometries.push(sharedArenaAimTrailGeo);
+  }
+  if (!sharedArenaAimTrailBorderMat) {
+    sharedArenaAimTrailBorderMat = createAimTrailMaterial('#0f172a', 0.78);
+    ownedMaterials.push(sharedArenaAimTrailBorderMat);
+  }
+  if (!sharedArenaAimTrailLightMat) {
+    sharedArenaAimTrailLightMat = createAimTrailMaterial('#fef08a', 0.92);
+    ownedMaterials.push(sharedArenaAimTrailLightMat);
+  }
+  if (!sharedArenaAimTrailDarkMat) {
+    sharedArenaAimTrailDarkMat = createAimTrailMaterial('#fda4af', 0.92);
+    ownedMaterials.push(sharedArenaAimTrailDarkMat);
+  }
+  if (!sharedArenaAimTrailElemMat) {
+    sharedArenaAimTrailElemMat = createAimTrailMaterial('#7dd3fc', 0.92);
+    ownedMaterials.push(sharedArenaAimTrailElemMat);
+  }
   if (!sharedCdRingGeo) {
     sharedCdRingGeo = new THREE.RingGeometry(0.48, 0.56, 28);
     ownedGeometries.push(sharedCdRingGeo);
@@ -667,6 +799,12 @@ export function getSharedRingGeometries() {
     arenaAimChevronLightMat: sharedArenaAimChevronLightMat,
     arenaAimChevronDarkMat: sharedArenaAimChevronDarkMat,
     arenaAimChevronElemMat: sharedArenaAimChevronElemMat,
+    arenaAimTrailGeo: sharedArenaAimTrailGeo,
+    arenaAimTrailBorderGeo: sharedArenaAimTrailBorderGeo,
+    arenaAimTrailBorderMat: sharedArenaAimTrailBorderMat,
+    arenaAimTrailLightMat: sharedArenaAimTrailLightMat,
+    arenaAimTrailDarkMat: sharedArenaAimTrailDarkMat,
+    arenaAimTrailElemMat: sharedArenaAimTrailElemMat,
     cdRingGeo: sharedCdRingGeo,
     selectionRingGeo: sharedSelectionRingGeo,
   };
@@ -854,6 +992,12 @@ export function disposePieceCache(): void {
   sharedArenaAimChevronLightMat = null;
   sharedArenaAimChevronDarkMat = null;
   sharedArenaAimChevronElemMat = null;
+  sharedArenaAimTrailGeo = null;
+  sharedArenaAimTrailBorderGeo = null;
+  sharedArenaAimTrailBorderMat = null;
+  sharedArenaAimTrailLightMat = null;
+  sharedArenaAimTrailDarkMat = null;
+  sharedArenaAimTrailElemMat = null;
   sharedCdRingGeo = null;
   sharedSelectionRingGeo = null;
   sharedInvulnSphereGeo = null;

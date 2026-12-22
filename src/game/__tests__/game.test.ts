@@ -18,6 +18,8 @@ import {
 } from '../../components/three/BoardScene';
 import { boardToWorld } from '../../components/three/BoardTile';
 import {
+  ARENA_MELEE_AIM_WORLD_Y,
+  ARENA_PROJECTILE_AIM_WORLD_Y,
   disposePieceCache,
   getPiecePrototype,
   getPedestalPrototype,
@@ -2799,16 +2801,67 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     checkChevronGeo(rings.arenaAimChevronBorderGeo);
     checkChevronGeo(rings.arenaAimChevronGeo);
 
+    // 3. Shot-height constants & 3D fading ranged aiming trail (strictly ahead of chevron along +Z, monotonic fade)
+    expect(ARENA_PROJECTILE_AIM_WORLD_Y).toBeCloseTo(0.78, 4);
+    expect(ARENA_MELEE_AIM_WORLD_Y).toBeCloseTo(0.72, 4);
+
+    const checkTrailGeo = (geo: THREE.BufferGeometry) => {
+      const pos = geo.getAttribute('position');
+      const norm = geo.getAttribute('normal');
+      const fade = geo.getAttribute('aFade');
+      expect(pos.count).toBe(24); // 4 dashes * 6 verts
+      expect(fade.count).toBe(24);
+      let prevDashZ = 0.985;
+      let prevDashFade = 1.0;
+      for (let d = 0; d < 4; d++) {
+        let minZ = Infinity;
+        let maxZ = -Infinity;
+        let maxFade = -Infinity;
+        let minFade = Infinity;
+        for (let k = 0; k < 6; k++) {
+          const i = d * 6 + k;
+          expect(pos.getY(i)).toBe(0);
+          expect(norm.getX(i)).toBe(0);
+          expect(norm.getY(i)).toBe(1);
+          expect(norm.getZ(i)).toBe(0);
+          const z = pos.getZ(i);
+          const f = fade.getX(i);
+          expect(f).toBeGreaterThan(0);
+          expect(f).toBeLessThanOrEqual(1);
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+          if (f > maxFade) maxFade = f;
+          if (f < minFade) minFade = f;
+        }
+        expect(minZ).toBeGreaterThan(prevDashZ);
+        expect(maxZ).toBeGreaterThan(minZ);
+        expect(maxFade).toBeLessThan(prevDashFade);
+        expect(minFade).toBeLessThan(maxFade);
+        prevDashZ = maxZ;
+        prevDashFade = minFade;
+      }
+    };
+
+    checkTrailGeo(rings.arenaAimTrailBorderGeo);
+    checkTrailGeo(rings.arenaAimTrailGeo);
+
     // Caching & clean disposal / rebuild
     expect(getSharedRingGeometries().arenaAimChevronGeo).toBe(rings.arenaAimChevronGeo);
+    expect(getSharedRingGeometries().arenaAimTrailGeo).toBe(rings.arenaAimTrailGeo);
     expect(rings.arenaAimChevronLightMat).toBeDefined();
     expect(rings.arenaAimChevronDarkMat).toBeDefined();
     expect(rings.arenaAimChevronElemMat).toBeDefined();
+    expect(rings.arenaAimTrailLightMat).toBeDefined();
+    expect(rings.arenaAimTrailDarkMat).toBeDefined();
+    expect(rings.arenaAimTrailElemMat).toBeDefined();
 
     disposePieceCache();
     const rebuiltRings = getSharedRingGeometries();
     expect(rebuiltRings.arenaAimChevronGeo).not.toBe(rings.arenaAimChevronGeo);
     expect(rebuiltRings.arenaAimChevronBorderGeo).not.toBe(rings.arenaAimChevronBorderGeo);
+    expect(rebuiltRings.arenaAimTrailGeo).not.toBe(rings.arenaAimTrailGeo);
+    expect(rebuiltRings.arenaAimTrailBorderGeo).not.toBe(rings.arenaAimTrailBorderGeo);
     checkChevronGeo(rebuiltRings.arenaAimChevronGeo);
+    checkTrailGeo(rebuiltRings.arenaAimTrailGeo);
   });
 });

@@ -17,6 +17,7 @@ import {
 } from '../../game/combatTransition';
 import { CombatOutcome, Difficulty, Faction, Side } from '../../game/types';
 import { CombatFighterAnimState, PieceFigure } from './PieceModels';
+import { ARENA_PROJECTILE_AIM_WORLD_Y } from './pieceGeometryCache';
 import { TrapsAndBarriers } from './TrapsAndBarriers';
 import { ProjectilesAndVFX } from './ProjectilesAndVFX';
 import { getArenaBiomeMeshes } from './arenaGeometryCache';
@@ -514,7 +515,11 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
   const keysRef = useRef<Set<string>>(new Set());
   const mouseFireRef = useRef(false);
-  const groundPlane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
+  // Intersect mouse ray on the exact projectile flight plane (Y = 0.78) to eliminate camera parallax
+  const aimPlane = useMemo(
+    () => new THREE.Plane(new THREE.Vector3(0, 1, 0), -ARENA_PROJECTILE_AIM_WORLD_Y),
+    []
+  );
   const mouseWorldVec = useMemo(() => new THREE.Vector3(), []);
 
   const hudTimerRef = useRef(0);
@@ -606,7 +611,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
 
       if (!isTwoPlayer && mouseFireRef.current) {
         raycaster.setFromCamera(pointer, camera);
-        if (raycaster.ray.intersectPlane(groundPlane, mouseWorldVec)) {
+        if (raycaster.ray.intersectPlane(aimPlane, mouseWorldVec)) {
           aimX = mouseWorldVec.x - fighterX;
           aimZ = mouseWorldVec.z - fighterZ;
         }

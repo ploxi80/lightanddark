@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Side, UnitTypeId } from '../../game/types';
+import { getUnitDef } from '../../game/units';
 import {
+  ARENA_MELEE_AIM_WORLD_Y,
+  ARENA_PROJECTILE_AIM_WORLD_Y,
   createRadialProgressMaterial,
   getPedestalPrototype,
   getPiecePrototype,
@@ -194,6 +197,17 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
         : side === 'dark'
         ? rings.arenaAimChevronDarkMat
         : rings.arenaAimChevronElemMat;
+    const aimTrailMat =
+      side === 'light'
+        ? rings.arenaAimTrailLightMat
+        : side === 'dark'
+        ? rings.arenaAimTrailDarkMat
+        : rings.arenaAimTrailElemMat;
+    const attackType = getUnitDef(unitId).attackType;
+    const showAimTrail = attackType === 'projectile';
+    const aimWorldY =
+      attackType === 'melee' ? ARENA_MELEE_AIM_WORLD_Y : ARENA_PROJECTILE_AIM_WORLD_Y;
+    const aimLocalY = aimWorldY / Math.max(0.01, scale);
 
     useFrame((state, delta) => {
       const t = state.clock.elapsedTime + animSeed;
@@ -388,7 +402,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
           />
         )}
 
-        {/* GPU Shader Combat Arena HP Ring & Ground Aiming Chevron (above floor traps, 0 re-renders!) */}
+        {/* GPU Shader Combat Arena HP Ring & Shot-Height Aiming Indicator (0 React re-renders!) */}
         {!showPedestal && hpMat && combatAnimRef && (
           <group ref={arenaHpGroupRef}>
             <mesh
@@ -407,20 +421,41 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
               renderOrder={9}
               dispose={null}
             />
-            <mesh
-              geometry={rings.arenaAimChevronBorderGeo}
-              material={rings.arenaAimChevronBorderMat}
-              position={[0, 0.098, 0]}
-              renderOrder={8}
-              dispose={null}
-            />
-            <mesh
-              geometry={rings.arenaAimChevronGeo}
-              material={aimChevronMat}
-              position={[0, 0.104, 0]}
-              renderOrder={9}
-              dispose={null}
-            />
+            {/* Floating aiming chevron (+ fading 4-dash trail for ranged units) at exact shot height Y=0.78 (melee Y=0.72) */}
+            <group position={[0, aimLocalY, 0]}>
+              <mesh
+                geometry={rings.arenaAimChevronBorderGeo}
+                material={rings.arenaAimChevronBorderMat}
+                position={[0, -0.004, 0]}
+                renderOrder={13}
+                dispose={null}
+              />
+              <mesh
+                geometry={rings.arenaAimChevronGeo}
+                material={aimChevronMat}
+                position={[0, 0, 0]}
+                renderOrder={14}
+                dispose={null}
+              />
+              {showAimTrail && (
+                <>
+                  <mesh
+                    geometry={rings.arenaAimTrailBorderGeo}
+                    material={rings.arenaAimTrailBorderMat}
+                    position={[0, -0.004, 0]}
+                    renderOrder={13}
+                    dispose={null}
+                  />
+                  <mesh
+                    geometry={rings.arenaAimTrailGeo}
+                    material={aimTrailMat}
+                    position={[0, 0, 0]}
+                    renderOrder={14}
+                    dispose={null}
+                  />
+                </>
+              )}
+            </group>
           </group>
         )}
 
