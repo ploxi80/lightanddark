@@ -325,13 +325,18 @@ function buildStaticArenaBackdrop(
     ctx.strokeRect(outerLeft - bd * 0.18, by - bw / 2, bd, bw);
     ctx.fillRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
     ctx.strokeRect(floorLeft + floorPx - bd * 0.06, by - bw / 2, bd * 0.88, bw);
-    // Glowing buttress torch sconce gems on N/W/E inner walls
+    // Glowing buttress torch sconce gems on N/W/E inner walls (separate beginPath per dot!)
+    const sconceR = Math.max(2, scale * 0.12);
     ctx.fillStyle = runeGlow;
-    ctx.beginPath();
-    ctx.arc(bx, floorTop - wallThick * 0.08, Math.max(2, scale * 0.12), 0, Math.PI * 2);
-    ctx.arc(floorLeft - wallThick * 0.08, by, Math.max(2, scale * 0.12), 0, Math.PI * 2);
-    ctx.arc(floorLeft + floorPx + wallThick * 0.08, by, Math.max(2, scale * 0.12), 0, Math.PI * 2);
-    ctx.fill();
+    for (const [sx, sy] of [
+      [bx, floorTop - wallThick * 0.08],
+      [floorLeft - wallThick * 0.08, by],
+      [floorLeft + floorPx + wallThick * 0.08, by],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, sconceR, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Heraldic Wall Banner Accents draped along N / W / E wall bays
