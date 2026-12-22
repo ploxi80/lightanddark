@@ -39,20 +39,22 @@ export interface PieceFigureProps {
   combatAnimRef?: React.MutableRefObject<CombatFighterAnimState>;
 }
 
-const MergedMeshList: React.FC<{ meshes: MergedMeshEntry[] }> = React.memo(({ meshes }) => (
-  <>
-    {meshes.map((entry, idx) => (
-      <mesh
-        key={idx}
-        geometry={entry.geometry}
-        material={entry.material}
-        castShadow={entry.castShadow}
-        receiveShadow={entry.receiveShadow}
-        dispose={null}
-      />
-    ))}
-  </>
-));
+const MergedMeshList: React.FC<{ meshes: MergedMeshEntry[]; transparentRenderOrder?: number }> =
+  React.memo(({ meshes, transparentRenderOrder = 0 }) => (
+    <>
+      {meshes.map((entry, idx) => (
+        <mesh
+          key={idx}
+          geometry={entry.geometry}
+          material={entry.material}
+          castShadow={entry.castShadow}
+          receiveShadow={entry.receiveShadow}
+          renderOrder={entry.material.transparent ? transparentRenderOrder : 0}
+          dispose={null}
+        />
+      ))}
+    </>
+  ));
 
 const IGNORE_BOARD_RAYCAST_USERDATA = { ignoreBoardRaycast: true } as const;
 
@@ -367,7 +369,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
           </group>
         )}
 
-        {/* GPU Shader Combat Cooldown Ring (elevated above all floor traps; auto-hides on KO) */}
+        {/* GPU Shader Combat Cooldown Ring (above all floor traps, below transparent fighter bodies) */}
         {cdMat && (
           <mesh
             ref={cdMeshRef}
@@ -375,7 +377,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={cdMat}
             position={[0, !showPedestal ? 0.108 : 0.04, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
-            renderOrder={!showPedestal ? 12 : 0}
+            renderOrder={!showPedestal ? 9 : 0}
             dispose={null}
           />
         )}
@@ -388,7 +390,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
               material={rings.arenaHpTrackMat}
               position={[0, 0.096, 0]}
               rotation={[-Math.PI / 2, 0, Math.PI / 2]}
-              renderOrder={11}
+              renderOrder={8}
               dispose={null}
             />
             <mesh
@@ -396,7 +398,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
               material={hpMat}
               position={[0, 0.102, 0]}
               rotation={[-Math.PI / 2, 0, Math.PI / 2]}
-              renderOrder={12}
+              renderOrder={9}
               dispose={null}
             />
           </group>
@@ -417,26 +419,41 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
         {/* Cached High-Detail Unit Prototype with Preserved Animated Sub-Groups */}
         <group position={[0, showPedestal ? 0.11 : 0.04, 0]}>
           <group ref={rootRef}>
-            <MergedMeshList meshes={proto.staticMeshes} />
+            <MergedMeshList
+              meshes={proto.staticMeshes}
+              transparentRenderOrder={!showPedestal ? 12 : 0}
+            />
 
             {proto.leftWing && (
               <group ref={leftWingRef} position={proto.leftWing.pivot} rotation={proto.leftWing.rotation}>
-                <MergedMeshList meshes={proto.leftWing.meshes} />
+                <MergedMeshList
+                  meshes={proto.leftWing.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.rightWing && (
               <group ref={rightWingRef} position={proto.rightWing.pivot} rotation={proto.rightWing.rotation}>
-                <MergedMeshList meshes={proto.rightWing.meshes} />
+                <MergedMeshList
+                  meshes={proto.rightWing.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.leftLeg && (
               <group ref={leftLegRef} position={proto.leftLeg.pivot} rotation={proto.leftLeg.rotation}>
-                <MergedMeshList meshes={proto.leftLeg.meshes} />
+                <MergedMeshList
+                  meshes={proto.leftLeg.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.rightLeg && (
               <group ref={rightLegRef} position={proto.rightLeg.pivot} rotation={proto.rightLeg.rotation}>
-                <MergedMeshList meshes={proto.rightLeg.meshes} />
+                <MergedMeshList
+                  meshes={proto.rightLeg.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.backLeftLeg && (
@@ -445,7 +462,10 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 position={proto.backLeftLeg.pivot}
                 rotation={proto.backLeftLeg.rotation}
               >
-                <MergedMeshList meshes={proto.backLeftLeg.meshes} />
+                <MergedMeshList
+                  meshes={proto.backLeftLeg.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.backRightLeg && (
@@ -454,37 +474,58 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
                 position={proto.backRightLeg.pivot}
                 rotation={proto.backRightLeg.rotation}
               >
-                <MergedMeshList meshes={proto.backRightLeg.meshes} />
+                <MergedMeshList
+                  meshes={proto.backRightLeg.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.weapon && (
               <group ref={weaponRef} position={proto.weapon.pivot} rotation={proto.weapon.rotation}>
-                <MergedMeshList meshes={proto.weapon.meshes} />
+                <MergedMeshList
+                  meshes={proto.weapon.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.cape && (
               <group ref={capeRef} position={proto.cape.pivot} rotation={proto.cape.rotation}>
-                <MergedMeshList meshes={proto.cape.meshes} />
+                <MergedMeshList
+                  meshes={proto.cape.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.rune && (
               <group ref={runeRef} position={proto.rune.pivot} rotation={proto.rune.rotation}>
-                <MergedMeshList meshes={proto.rune.meshes} />
+                <MergedMeshList
+                  meshes={proto.rune.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.rune2 && (
               <group ref={rune2Ref} position={proto.rune2.pivot} rotation={proto.rune2.rotation}>
-                <MergedMeshList meshes={proto.rune2.meshes} />
+                <MergedMeshList
+                  meshes={proto.rune2.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.spin && (
               <group ref={spinRef} position={proto.spin.pivot} rotation={proto.spin.rotation}>
-                <MergedMeshList meshes={proto.spin.meshes} />
+                <MergedMeshList
+                  meshes={proto.spin.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
             {proto.outerSpin && (
               <group ref={outerSpinRef} position={proto.outerSpin.pivot} rotation={proto.outerSpin.rotation}>
-                <MergedMeshList meshes={proto.outerSpin.meshes} />
+                <MergedMeshList
+                  meshes={proto.outerSpin.meshes}
+                  transparentRenderOrder={!showPedestal ? 12 : 0}
+                />
               </group>
             )}
           </group>
@@ -498,6 +539,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             geometry={invulnShield.geometry}
             material={invulnShield.material}
             position={[0, 0.65, 0]}
+            renderOrder={!showPedestal ? 13 : 0}
             dispose={null}
           />
         )}
@@ -511,6 +553,7 @@ export const PieceFigure: React.FC<PieceFigureProps> = React.memo(
             material={hitFlashMat}
             position={[0, 0.58, 0]}
             scale={0.86}
+            renderOrder={!showPedestal ? 13 : 0}
             dispose={null}
           />
         )}

@@ -33,6 +33,7 @@ const CachedProjectileMesh: React.FC<{ visualKind: ProjectileVisualKind }> = Rea
             key={idx}
             geometry={entry.geometry}
             material={entry.material}
+            renderOrder={entry.material.transparent ? 14 : 0}
             dispose={null}
           />
         ))}
@@ -272,7 +273,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
           }}
           visible={false}
         >
-          <mesh geometry={sharedGeos.aoeOuterRing} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh geometry={sharedGeos.aoeOuterRing} rotation={[-Math.PI / 2, 0, 0]} renderOrder={10}>
             <meshBasicMaterial
               ref={(el) => {
                 aoeRingMats.current[i] = el;
@@ -288,6 +289,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
             geometry={sharedGeos.aoeInnerRing}
             position={[0, 0.05, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
+            renderOrder={10}
           >
             <meshBasicMaterial
               ref={(el) => {
@@ -300,7 +302,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
               depthWrite={false}
             />
           </mesh>
-          <mesh geometry={sharedGeos.aoeDome} position={[0, 0, 0]}>
+          <mesh geometry={sharedGeos.aoeDome} position={[0, 0, 0]} renderOrder={10}>
             <meshBasicMaterial
               ref={(el) => {
                 aoeDomeMats.current[i] = el;
@@ -323,6 +325,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
             slashRefs.current[i] = el;
           }}
           geometry={sharedGeos.slashArc}
+          renderOrder={14}
           visible={false}
         >
           <meshBasicMaterial
@@ -343,6 +346,7 @@ export const ProjectilesAndVFX: React.FC<ProjectilesAndVFXProps> = React.memo(({
         ref={sparkInstancedRef}
         args={[sharedGeos.sparkGeo, sharedGeos.sparkMat, MAX_SPARKS]}
         count={0}
+        renderOrder={15}
         frustumCulled={false}
         dispose={null}
       />

@@ -350,6 +350,7 @@ const ArenaArrivalVFX: React.FC<{
           position={[attackerX, 3.1, attackerZ]}
           geometry={resources.beamGeo}
           material={resources.attBeamMat}
+          renderOrder={14}
           dispose={null}
         />
         <mesh
@@ -357,6 +358,7 @@ const ArenaArrivalVFX: React.FC<{
           position={[defenderX, 3.1, defenderZ]}
           geometry={resources.beamGeo}
           material={resources.defBeamMat}
+          renderOrder={14}
           dispose={null}
         />
         <mesh
@@ -365,6 +367,7 @@ const ArenaArrivalVFX: React.FC<{
           rotation={[-Math.PI / 2, 0, 0]}
           geometry={resources.ringGeo}
           material={resources.attRingMat}
+          renderOrder={14}
           dispose={null}
         />
         <mesh
@@ -373,6 +376,7 @@ const ArenaArrivalVFX: React.FC<{
           rotation={[-Math.PI / 2, 0, 0]}
           geometry={resources.ringGeo}
           material={resources.defRingMat}
+          renderOrder={14}
           dispose={null}
         />
       </group>
@@ -890,7 +894,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       </mesh>
 
       {/* Subtle Fighter Spawn Runes */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.2, 0.007, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-6.2, 0.007, 0]} renderOrder={1}>
         <planeGeometry args={[2.3, 2.3]} />
         <meshBasicMaterial
           map={runeTex}
@@ -900,7 +904,7 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
           depthWrite={false}
         />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6.2, 0.007, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[6.2, 0.007, 0]} renderOrder={1}>
         <planeGeometry args={[2.3, 2.3]} />
         <meshBasicMaterial
           map={runeTex}

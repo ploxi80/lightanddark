@@ -314,6 +314,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                   geometry={shared.monolithColumn}
                   position={[0, 1.05, 0]}
                   scale={[ringScale, 1, ringScale]}
+                  renderOrder={6}
                   castShadow
                   receiveShadow
                 >
@@ -556,6 +557,7 @@ export const TrapsAndBarriers: React.FC<TrapsAndBarriersProps> = React.memo(
                 crystalMeshRefs.current[idx] = el;
               }}
               geometry={shared.crystalCluster}
+              renderOrder={6}
               castShadow
               receiveShadow
             >
