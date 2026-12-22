@@ -25,6 +25,7 @@ import {
 import {
   pickBoardTileFromRay,
   resolveBoardTileFromIntersections,
+  sampleBoardHoverColor,
   worldToBoardTile,
 } from '../../components/three/BoardScene';
 import { boardToWorld } from '../../components/three/BoardTile';
@@ -3131,6 +3132,9 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
       fillRect: () => {
         drawOpCount += 1;
       },
+      strokeRect: () => {
+        drawOpCount += 1;
+      },
       fill: () => {
         drawOpCount += 1;
       },
@@ -3195,5 +3199,86 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     }
 
     expect(drawOpCount).toBeGreaterThan(200);
+  });
+
+  it('draws ring-free horizontal HP bar for standard 2D Arena figures while keeping circular rings for Edel 2D, and themes Dark hover diamond Turquoise -> Blue -> Purple', () => {
+    const makeSpyCtx = () => {
+      const arcRadii: number[] = [];
+      const strokeRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+      const mockGrad = { addColorStop: () => {} };
+      const ctx = {
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        rotate: () => {},
+        scale: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        quadraticCurveTo: () => {},
+        bezierCurveTo: () => {},
+        arc: (_x: number, _y: number, radius: number) => {
+          arcRadii.push(radius);
+        },
+        ellipse: () => {},
+        rect: () => {},
+        fillRect: () => {},
+        strokeRect: (x: number, y: number, w: number, h: number) => {
+          strokeRects.push({ x, y, w, h });
+        },
+        fill: () => {},
+        stroke: () => {},
+        createRadialGradient: () => mockGrad,
+        createLinearGradient: () => mockGrad,
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        lineJoin: 'round',
+        lineCap: 'round',
+        globalAlpha: 1,
+      } as unknown as CanvasRenderingContext2D;
+      return { ctx, arcRadii, strokeRects };
+    };
+
+    const r = 40;
+    // Standard 2D figures in Arena: NO outer circular rings (radius > r), YES horizontal HP bar below figure (y > 0)
+    const figSpy = makeSpyCtx();
+    drawUnitToken2D(figSpy.ctx, 'knight', 'light', 64, 64, r, {
+      artStyle: 'figures',
+      hpRatio: 0.75,
+      cooldownRatio: 0.3,
+      mimicShimmer: true,
+      showFacingChevron: true,
+      facingAngle: 0,
+    });
+    expect(figSpy.arcRadii.filter((rad) => rad >= r * 1.1)).toHaveLength(0);
+    expect(figSpy.strokeRects).toHaveLength(1);
+    expect(figSpy.strokeRects[0].y).toBeGreaterThan(r * 0.7);
+    expect(figSpy.strokeRects[0].w).toBeGreaterThan(figSpy.strokeRects[0].h * 4);
+
+    // Edel 2D in Arena: KEEPS outer HP (1.32r), Cooldown (1.18r) and Shimmer (1.12r) circular rings, NO bar
+    const nobleSpy = makeSpyCtx();
+    drawUnitToken2D(nobleSpy.ctx, 'knight', 'light', 64, 64, r, {
+      artStyle: 'noble',
+      hpRatio: 0.75,
+      cooldownRatio: 0.3,
+      mimicShimmer: true,
+      showFacingChevron: true,
+      facingAngle: 0,
+    });
+    expect(nobleSpy.arcRadii.some((rad) => Math.abs(rad - r * 1.32) < 0.01)).toBe(true);
+    expect(nobleSpy.arcRadii.some((rad) => Math.abs(rad - r * 1.18) < 0.01)).toBe(true);
+    expect(nobleSpy.arcRadii.some((rad) => Math.abs(rad - r * 1.12) < 0.01)).toBe(true);
+    expect(nobleSpy.strokeRects).toHaveLength(0);
+
+    // Board Hover Diamond color cycling: Light (Yellow -> Orange -> Red), Dark (Turquoise -> Blue -> Purple)
+    expect(sampleBoardHoverColor('light', 0).getHexString()).toBe('fde047');
+    expect(sampleBoardHoverColor('light', 0.5).getHexString()).toBe('ff7a00');
+    expect(sampleBoardHoverColor('light', 1).getHexString()).toBe('ff2424');
+
+    expect(sampleBoardHoverColor('dark', 0).getHexString()).toBe('2dd4bf');
+    expect(sampleBoardHoverColor('dark', 0.5).getHexString()).toBe('3b82f6');
+    expect(sampleBoardHoverColor('dark', 1).getHexString()).toBe('a855f7');
   });
 });

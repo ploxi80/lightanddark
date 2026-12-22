@@ -170,6 +170,39 @@
   animation: hover-diamond-2d-color 2.4s ease-in-out infinite;
 }
 
+@keyframes hover-diamond-2d-glow-dark {
+  0%,
+  100% {
+    transform: scale(0.99);
+    filter: drop-shadow(0 0 6px rgba(45, 212, 191, 0.95));
+  }
+  50% {
+    transform: scale(1.06);
+    filter: drop-shadow(0 0 12px rgba(168, 85, 247, 0.98));
+  }
+}
+
+@keyframes hover-diamond-2d-color-dark {
+  0%,
+  100% {
+    stroke: #2dd4bf;
+  }
+  50% {
+    stroke: #3b82f6;
+  }
+  75% {
+    stroke: #a855f7;
+  }
+}
+
+.hover-diamond-2d-dark {
+  animation: hover-diamond-2d-glow-dark 1.2s ease-in-out infinite;
+}
+
+.hover-diamond-2d-stroke-dark {
+  animation: hover-diamond-2d-color-dark 2.4s ease-in-out infinite;
+}
+
 /* Cinematic Combat Intro ("VS" Showdown) Animations — pure GPU transform+opacity (0 animated CSS filter!) */
 @keyframes vs-slam {
   0% {

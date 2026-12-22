@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { useArchonStore } from '../../game/store';
 import { getPieceCombatHp, getTile } from '../../game/board';
 import { virtualCursorRuntime } from '../../game/gamepad';
-import { BOARD_SIZE, BoardPiece, BoardTileData, COL_LABELS, Coord, PieceMoveAnimation } from '../../game/types';
+import { BOARD_SIZE, BoardPiece, BoardTileData, COL_LABELS, Coord, Faction, PieceMoveAnimation } from '../../game/types';
 import { computeTransitionFighterPose3D } from '../../game/combatTransition';
 import { BoardTilesInstanced, boardToWorld, TILE_STEP } from './BoardTile';
 import { PieceFigure } from './PieceModels';
@@ -23,6 +23,30 @@ const SHARED_BOARD_PICK_MAT = new THREE.MeshBasicMaterial({ visible: false });
 const HOVER_YELLOW = new THREE.Color('#fde047');
 const HOVER_ORANGE = new THREE.Color('#ff7a00');
 const HOVER_RED = new THREE.Color('#ff2424');
+
+const HOVER_TURQUOISE = new THREE.Color('#2dd4bf');
+const HOVER_BLUE = new THREE.Color('#3b82f6');
+const HOVER_PURPLE = new THREE.Color('#a855f7');
+
+/**
+ * Samples the faction-themed pulsing hover diamond color along wave01 in [0, 1]:
+ * - Light: Yellow -> Orange -> Red
+ * - Dark:  Turquoise -> Blue -> Purple
+ */
+export function sampleBoardHoverColor(
+  faction: Faction,
+  wave01: number,
+  outColor: THREE.Color = new THREE.Color()
+): THREE.Color {
+  const w = Math.max(0, Math.min(1, wave01));
+  const c0 = faction === 'dark' ? HOVER_TURQUOISE : HOVER_YELLOW;
+  const c1 = faction === 'dark' ? HOVER_BLUE : HOVER_ORANGE;
+  const c2 = faction === 'dark' ? HOVER_PURPLE : HOVER_RED;
+  if (w <= 0.5) {
+    return outColor.lerpColors(c0, c1, w * 2);
+  }
+  return outColor.lerpColors(c1, c2, (w - 0.5) * 2);
+}
 
 /**
  * Maps a world-space point (x, z) on the Y=0 board plane directly to a 9x9 tile coordinate.
@@ -373,20 +397,19 @@ const BoardHighlights: React.FC = () => {
       hoverGroupRef.current.position.set(hx, 0, hz);
     }
 
-    // Pulsing high-visibility Yellow -> Orange -> Red glow for the hovered tile diamond
+    // Pulsing faction-themed glow for the hovered tile diamond
+    // Light: Yellow -> Orange -> Red | Dark: Turquoise -> Blue -> Purple
     const colorWave = (Math.sin(t * 2.5) + 1) * 0.5;
-    const c = hoverColorScratch.current;
-    if (colorWave <= 0.5) {
-      c.lerpColors(HOVER_YELLOW, HOVER_ORANGE, colorWave * 2);
-    } else {
-      c.lerpColors(HOVER_ORANGE, HOVER_RED, (colorWave - 0.5) * 2);
-    }
+    const isDarkTurn = st.currentTurn === 'dark';
+    const c = sampleBoardHoverColor(st.currentTurn, colorWave, hoverColorScratch.current);
 
     const glowPulse = (Math.sin(t * 5.2) + 1) * 0.5;
     resources.hoverCoreMat.color.copy(c);
     resources.hoverGlowMat.color.copy(c);
     resources.hoverGlowMat.opacity = 0.38 + glowPulse * 0.42;
-    resources.hoverUpperMat.color.copy(c).lerp(HOVER_YELLOW, 0.3);
+    resources.hoverUpperMat.color
+      .copy(c)
+      .lerp(isDarkTurn ? HOVER_TURQUOISE : HOVER_YELLOW, 0.32);
     resources.hoverUpperMat.opacity = 0.65 + glowPulse * 0.35;
 
     if (hoverCoreRef.current) {

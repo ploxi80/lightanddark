@@ -754,15 +754,30 @@ export function drawUnitToken2D(
 
   // Shapeshifter arcane violet shimmer halo
   if (opts.mimicShimmer) {
-    ctx.strokeStyle = `rgba(216, 180, 254, ${0.55 + Math.sin(t * 8) * 0.25})`;
-    ctx.lineWidth = Math.max(2, r * 0.1);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2);
-    ctx.stroke();
+    if (artStyle === 'figures') {
+      // Subtle grounded foot aura instead of a full circle around the character
+      ctx.save();
+      ctx.strokeStyle = `rgba(216, 180, 254, ${(0.55 + Math.sin(t * 8) * 0.25).toFixed(3)})`;
+      ctx.fillStyle = `rgba(192, 132, 252, ${(0.18 + Math.sin(t * 8) * 0.08).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.8, r * 0.08);
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.74, r * 0.88, r * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = `rgba(216, 180, 254, ${0.55 + Math.sin(t * 8) * 0.25})`;
+      ctx.lineWidth = Math.max(2, r * 0.1);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
-  // Combat Arena HP progress outer ring (matches 3D Arena HP ring parity!)
-  if (opts.hpRatio !== undefined && !opts.defeated) {
+  const showCircularRings = artStyle === 'noble';
+
+  // Combat Arena HP progress outer ring ("Edel 2D" only; standard 2D figures use a clean bar below)
+  if (showCircularRings && opts.hpRatio !== undefined && !opts.defeated) {
     const clampedHp = Math.max(0, Math.min(1, opts.hpRatio));
     const hpRingR = r * 1.32;
     ctx.lineWidth = Math.max(2.5, r * 0.11);
@@ -778,8 +793,8 @@ export function drawUnitToken2D(
     ctx.stroke();
   }
 
-  // Combat Arena cooldown progress ring around the medallion
-  if (opts.cooldownRatio !== undefined && !opts.defeated) {
+  // Combat Arena cooldown progress ring around the medallion ("Edel 2D" only)
+  if (showCircularRings && opts.cooldownRatio !== undefined && !opts.defeated) {
     const ready = opts.cooldownRatio <= 0.02;
     const ringR = r * 1.18;
     ctx.lineWidth = Math.max(2.5, r * 0.12);
@@ -801,14 +816,19 @@ export function drawUnitToken2D(
     ctx.stroke();
   }
 
-  // Directional aiming chevron in Combat Arena (strictly outside HP & cooldown rings)
+  // Directional aiming chevron in Combat Arena (outside rings for Edel 2D, compact around figure for 2D-Figuren)
   if (opts.showFacingChevron && opts.facingAngle !== undefined && !opts.defeated) {
     const chev = computeFacingChevronLayout2D(
       r,
-      opts.hpRatio !== undefined,
-      opts.cooldownRatio !== undefined
+      showCircularRings && opts.hpRatio !== undefined,
+      showCircularRings && opts.cooldownRatio !== undefined
     );
+    const isOnCooldown =
+      !showCircularRings && opts.cooldownRatio !== undefined && opts.cooldownRatio > 0.02;
     ctx.save();
+    if (isOnCooldown) {
+      ctx.globalAlpha *= 0.55;
+    }
     ctx.rotate(opts.facingAngle);
     ctx.beginPath();
     ctx.moveTo(chev.tipX, 0);
@@ -834,6 +854,33 @@ export function drawUnitToken2D(
       timeSec: t,
       animateIdle: opts.hpRatio !== undefined || opts.cooldownRatio !== undefined,
     });
+
+    // Clean horizontal HP bar directly beneath the figure in Combat Arena (matches Board 2D style!)
+    if (opts.hpRatio !== undefined && !opts.defeated) {
+      const clampedHp = Math.max(0, Math.min(1, opts.hpRatio));
+      const barW = r * 1.56;
+      const barH = Math.max(4.5, r * 0.16);
+      const barX = -barW / 2;
+      const barY = r * 0.84;
+      const pad = Math.max(0.8, barH * 0.14);
+      const hpColor =
+        clampedHp > 0.6 ? '#4ade80' : clampedHp > 0.3 ? '#facc15' : '#f87171';
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillRect(barX, barY, barW, barH);
+
+      const innerW = Math.max(0, (barW - pad * 2) * clampedHp);
+      if (innerW > 0) {
+        ctx.fillStyle = hpColor;
+        ctx.fillRect(barX + pad, barY + pad, innerW, barH - pad * 2);
+      }
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+      ctx.lineWidth = Math.max(1, r * 0.032);
+      ctx.strokeRect(barX, barY, barW, barH);
+      ctx.restore();
+    }
   } else {
     // Ornate medallion background disc ("Edel 2D")
     const bg = ctx.createRadialGradient(-r * 0.24, -r * 0.28, r * 0.08, 0, 0, r);

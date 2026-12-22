@@ -20,6 +20,7 @@ const SHIFT_TILE_GRADIENTS = [
 
 export const Board2DView: React.FC = () => {
   const phase = useArchonStore((s) => s.phase);
+  const currentTurn = useArchonStore((s) => s.currentTurn);
   const pieces = useArchonStore((s) => s.pieces);
   const luminancePhase = useArchonStore((s) => s.luminancePhase);
   const homePpDrain = useArchonStore((s) => s.homePpDrain);
@@ -445,31 +446,45 @@ export const Board2DView: React.FC = () => {
                     <span className="pointer-events-none absolute inset-[11%] rounded-full border-[3px] border-purple-400 bg-purple-500/20 shadow-[0_0_14px_rgba(192,132,252,0.95)] animate-pulse" />
                   )}
 
-                  {/* High-Visibility Pulsing Yellow -> Orange -> Red Hover Diamond ("Raute") */}
+                  {/* High-Visibility Faction-Themed Pulsing Hover Diamond ("Raute") */}
                   {isHovered && interactive && (
                     <svg
                       viewBox="0 0 100 100"
-                      className="pointer-events-none absolute inset-0 w-full h-full z-20 hover-diamond-2d"
+                      className={`pointer-events-none absolute inset-0 w-full h-full z-20 ${
+                        currentTurn === 'dark' ? 'hover-diamond-2d-dark' : 'hover-diamond-2d'
+                      }`}
                       aria-hidden="true"
                     >
                       {/* Dark contrast under-rim so diamond pops sharply on white marble tiles */}
                       <polygon
                         points="50,5 95,50 50,95 5,50"
                         fill="none"
-                        stroke="rgba(18, 8, 4, 0.72)"
+                        stroke={
+                          currentTurn === 'dark'
+                            ? 'rgba(8, 12, 28, 0.78)'
+                            : 'rgba(18, 8, 4, 0.72)'
+                        }
                         strokeWidth="12"
                       />
-                      {/* Vivid pulsing Yellow -> Orange -> Red glowing diamond */}
+                      {/* Light: Yellow -> Orange -> Red | Dark: Turquoise -> Blue -> Purple */}
                       <polygon
                         points="50,6 94,50 50,94 6,50"
                         fill="none"
-                        className="hover-diamond-2d-stroke"
+                        className={
+                          currentTurn === 'dark'
+                            ? 'hover-diamond-2d-stroke-dark'
+                            : 'hover-diamond-2d-stroke'
+                        }
                         strokeWidth="6.5"
                       />
                       <polygon
                         points="50,13 87,50 50,87 13,50"
                         fill="none"
-                        stroke="rgba(254, 240, 138, 0.85)"
+                        stroke={
+                          currentTurn === 'dark'
+                            ? 'rgba(165, 243, 252, 0.88)'
+                            : 'rgba(254, 240, 138, 0.85)'
+                        }
                         strokeWidth="2.2"
                       />
                     </svg>
