@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { useArchonStore } from '../../game/store';
 import { CombatEvent } from '../../game/combatSim';
 import { computeCombatAiInput } from '../../game/ai';
@@ -11,6 +11,19 @@ import { BoardScene } from './BoardScene';
 import { CameraRig } from './CameraRig';
 import { CombatArenaScene, CombatHudSnapshot } from './CombatArenaScene';
 import { PerfSampler } from './PerfMonitor';
+import { scheduleArenaCacheWarmup } from './warmup3D';
+
+/**
+ * Runs fine-grained Arena asset warmup & GPU shader precompilation (`gl.compile`)
+ * silently during idle Menu/Board frames (automatically paused during combat/VS).
+ */
+const ArenaGpuWarmup: React.FC = () => {
+  const { gl } = useThree();
+  const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
+
+  useEffect(() => scheduleArenaCacheWarmup(gl, graphicsQuality), [gl, graphicsQuality]);
+  return null;
+};
 
 interface Viewport3DProps {
   isCombat: boolean;
@@ -51,8 +64,9 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
       }}
     >
       <Canvas
-        shadows={graphicsQuality === 'high'}
+        shadows={graphicsQuality === 'high' ? 'percentage' : false}
         dpr={graphicsQuality === 'high' ? [1, 1.5] : [1, 1]}
+        gl={{ powerPreference: 'high-performance', antialias: true }}
         camera={{ position: [-8.8, 9.8, 8.6], fov: 42, near: 0.1, far: 100 }}
         onPointerMissed={() => {
           if (useArchonStore.getState().hoveredTile !== null) {
@@ -71,6 +85,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({
         ) : (
           <BoardScene />
         )}
+        <ArenaGpuWarmup />
         <CameraRig shakeRef={shakeRef} />
         <PerfSampler domRef={perfDomRef} />
       </Canvas>

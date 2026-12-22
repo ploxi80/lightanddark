@@ -96,7 +96,7 @@ const ArenaAmbientParticles: React.FC<{ biome: 'light' | 'mid' | 'dark'; count: 
     );
   });
 
-const SUDDEN_DEATH_VERT = /* glsl */ `
+export const SUDDEN_DEATH_VERT = /* glsl */ `
   varying vec2 vWorldXZ;
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -105,7 +105,7 @@ const SUDDEN_DEATH_VERT = /* glsl */ `
   }
 `;
 
-const SUDDEN_DEATH_FRAG = /* glsl */ `
+export const SUDDEN_DEATH_FRAG = /* glsl */ `
   uniform sampler2D uLavaTex;
   uniform float uTime;
   uniform float uSafeHalf;
@@ -963,6 +963,8 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         <>
           <pointLight position={[-9.5, 4.2, -9.5]} intensity={1.6} distance={16} color="#38bdf8" />
           <pointLight position={[9.5, 4.2, -9.5]} intensity={1.6} distance={16} color="#a855f7" />
+          {/* 3rd dormant light keeps NUM_POINT_LIGHTS === 3 across all 3 biomes (0 shader recompile on biome switch!) */}
+          <pointLight position={[0, 4.6, -9.2]} intensity={0} distance={16} color="#38bdf8" />
         </>
       )}
 

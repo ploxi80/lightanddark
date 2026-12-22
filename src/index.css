@@ -38,6 +38,19 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.58), 0 0 22px rgba(201, 42, 72, 0.14);
 }
 
+/* High-contrast opaque VS nameplates (avoids costly per-frame backdrop-filter readback over WebGL in Firefox) */
+.vs-plate-light {
+  background: linear-gradient(155deg, rgba(34, 31, 48, 0.95), rgba(16, 15, 26, 0.97));
+  border: 1px solid rgba(230, 184, 76, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62), 0 0 20px rgba(230, 184, 76, 0.16);
+}
+
+.vs-plate-dark {
+  background: linear-gradient(155deg, rgba(28, 13, 32, 0.95), rgba(12, 8, 18, 0.97));
+  border: 1px solid rgba(201, 42, 72, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 20px rgba(201, 42, 72, 0.18);
+}
+
 .custom-scroll::-webkit-scrollbar {
   width: 6px;
 }
@@ -160,27 +173,23 @@
   animation: hover-diamond-2d-color 2.4s ease-in-out infinite;
 }
 
-/* Cinematic Combat Intro ("VS" Showdown) Animations */
+/* Cinematic Combat Intro ("VS" Showdown) Animations — pure GPU transform+opacity (0 animated CSS filter!) */
 @keyframes vs-slam {
   0% {
     opacity: 0;
     transform: scale(2.65) rotate(-6deg);
-    filter: brightness(2.4) drop-shadow(0 0 28px rgba(254, 240, 138, 1));
   }
   42% {
     opacity: 1;
     transform: scale(0.92) rotate(1.5deg);
-    filter: brightness(1.4) drop-shadow(0 0 22px rgba(251, 191, 36, 0.95));
   }
   68% {
     opacity: 1;
     transform: scale(1.04) rotate(-0.5deg);
-    filter: brightness(1.15) drop-shadow(0 0 18px rgba(244, 63, 94, 0.85));
   }
   100% {
     opacity: 1;
     transform: scale(1) rotate(0deg);
-    filter: brightness(1) drop-shadow(0 0 14px rgba(251, 191, 36, 0.8));
   }
 }
 
@@ -299,18 +308,22 @@
 }
 
 .vs-slam-anim {
+  will-change: transform, opacity;
   animation: vs-slam 440ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .vs-slash-anim {
+  will-change: transform, opacity;
   animation: vs-slash-draw 360ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .vs-shockwave-anim {
+  will-change: transform, opacity;
   animation: vs-shockwave 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .vs-spark-anim {
+  will-change: transform, opacity;
   animation: vs-spark-burst 580ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -335,6 +348,7 @@
 }
 
 .vs-nameplate-anim {
+  will-change: transform, opacity;
   animation: vs-nameplate-up 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
@@ -358,27 +372,23 @@
   animation: sudden-death-edge-pulse 720ms ease-in-out infinite;
 }
 
-/* Turn Banner ("Light's Turn" / "Dark's Turn") Animations */
+/* Turn Banner ("Light's Turn" / "Dark's Turn") Animations — pure GPU transform+opacity */
 @keyframes turn-emblem-in {
   0% {
     opacity: 0;
     transform: translateY(-16px) scale(1.55) rotate(-8deg);
-    filter: brightness(2.1);
   }
   52% {
     opacity: 1;
     transform: translateY(2px) scale(0.94) rotate(1.5deg);
-    filter: brightness(1.22);
   }
   78% {
     opacity: 1;
     transform: translateY(-1px) scale(1.03) rotate(-0.5deg);
-    filter: brightness(1.08);
   }
   100% {
     opacity: 1;
     transform: translateY(0) scale(1) rotate(0deg);
-    filter: brightness(1);
   }
 }
 
@@ -475,12 +485,10 @@
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: blur(0px);
   }
   100% {
     opacity: 0;
     transform: translateY(-14px) scale(1.06);
-    filter: blur(4px);
   }
 }
 
@@ -589,17 +597,14 @@
   0% {
     opacity: 1;
     transform: scale(1);
-    filter: brightness(1);
   }
   65% {
     opacity: 0.72;
     transform: scale(0.76);
-    filter: brightness(1.65);
   }
   100% {
     opacity: 0;
     transform: scale(0.32);
-    filter: brightness(2.4);
   }
 }
 
@@ -663,6 +668,7 @@
 }
 
 .vs-portal-pull-center {
+  will-change: transform, opacity;
   animation: vs-portal-pull-center 340ms cubic-bezier(0.55, 0.06, 0.68, 0.19) forwards;
 }
 

@@ -26,7 +26,7 @@ const MAX_PHOENIX_FIREBALLS = 2;
 const MAX_SLASHES = 4;
 const MAX_SPARKS = 80;
 
-const PHOENIX_FIREBALL_VERT = /* glsl */ `
+export const PHOENIX_FIREBALL_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uIntensity;
   varying vec2 vUv;
@@ -47,7 +47,7 @@ const PHOENIX_FIREBALL_VERT = /* glsl */ `
   }
 `;
 
-const PHOENIX_FIREBALL_FRAG = /* glsl */ `
+export const PHOENIX_FIREBALL_FRAG = /* glsl */ `
   uniform sampler2D uLavaTex;
   uniform float uTime;
   uniform float uIntensity;

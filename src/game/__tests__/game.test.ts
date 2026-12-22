@@ -17,7 +17,11 @@ import {
   updateMousePosition,
 } from '../gamepad';
 import { getTaperedTubeGeo } from '../../components/three/models/geometryUtils';
-import { prewarmCombatants3D } from '../../components/three/warmup3D';
+import {
+  buildArenaShaderWarmupScene,
+  prewarmCombatants3D,
+  scheduleArenaCacheWarmup,
+} from '../../components/three/warmup3D';
 import {
   pickBoardTileFromRay,
   resolveBoardTileFromIntersections,
@@ -3067,5 +3071,24 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(updateMousePosition(420, 300)).toBe(true);
     expect(inputDeviceRuntime.lastDevice).toBe('mouse');
     expect(shouldUseMouseAim('1p_light', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(true);
+  });
+
+  it('builds Arena GPU shader precompile scenes matching exact High/Performance light signatures and disposes cleanly', () => {
+    const high = buildArenaShaderWarmupScene('high');
+    expect(high.directionalLightCount).toBe(1);
+    expect(high.pointLightCount).toBe(3);
+    expect(high.scene.fog).not.toBeNull();
+    expect(high.scene.children.length).toBeGreaterThanOrEqual(16);
+    expect(() => high.dispose()).not.toThrow();
+
+    const perf = buildArenaShaderWarmupScene('performance');
+    expect(perf.directionalLightCount).toBe(1);
+    expect(perf.pointLightCount).toBe(0);
+    expect(() => perf.dispose()).not.toThrow();
+
+    // Headless warmup scheduler returns a safe no-op cancel handle without throwing
+    const cancel = scheduleArenaCacheWarmup(null, 'high');
+    expect(typeof cancel).toBe('function');
+    expect(() => cancel()).not.toThrow();
   });
 });

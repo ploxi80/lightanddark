@@ -11,7 +11,7 @@ import { PieceFigure } from './PieceModels';
 import { CombatTransitionVFX } from './CombatTransitionVFX';
 import { getBoardFrameMeshes } from './arenaGeometryCache';
 import { getCoordinateStripTexture } from './textures';
-import { prewarmCombatants3D, scheduleArenaCacheWarmup } from './warmup3D';
+import { prewarmCombatants3D } from './warmup3D';
 
 const BOARD_RAYCAST_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const PIECE_HIT_HALF_XZ = 0.42;
@@ -803,16 +803,11 @@ export const BoardScene: React.FC = () => {
   const piecesGroupRef = useRef<THREE.Group>(null);
   const tilesPickGroupRef = useRef<THREE.Group>(null);
 
-  // Quietly prewarm Arena biome/trap/texture caches during idle board frames (eliminates first-combat hitch!)
-  useEffect(() => scheduleArenaCacheWarmup(), []);
-
-  // Prebuild the two combatants' animated arena prototypes & projectiles during the VS transition
+  // Ensure both combatants' arena prototypes & projectiles are cached before Arena mounts
+  // (0ms cache hit once idle ArenaGpuWarmup has finished; instant fallback for Shapeshifter dark-mimics)
   useEffect(() => {
     if (phase !== 'transition' || !combatSetup) return;
-    const timer = window.setTimeout(() => {
-      prewarmCombatants3D(combatSetup);
-    }, 120);
-    return () => window.clearTimeout(timer);
+    prewarmCombatants3D(combatSetup);
   }, [phase, combatSetup]);
 
   // Stable callbacks preserve React.memo across all 36 AnimatedBoardPiece instances

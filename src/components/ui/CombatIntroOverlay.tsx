@@ -87,7 +87,7 @@ const FighterNameplate: React.FC<FighterCardProps> = ({ participant, isAttacker,
   return (
     <div
       className={`vs-nameplate-anim ${
-        isLight ? 'panel-light' : 'panel-dark'
+        isLight ? 'vs-plate-light' : 'vs-plate-dark'
       } rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 min-w-[155px] sm:min-w-[210px] max-w-[44vw] ${
         align === 'right' ? 'text-right' : 'text-left'
       }`}
@@ -464,8 +464,8 @@ export const CombatIntroOverlay: React.FC = () => {
           const iris = reveal.irisProgress;
           const holeRadius = iris * 775; // clears all 4 corners on every aspect ratio
 
-          // Punch expanding circular portal iris into the veil
-          hole.setAttribute('r', holeRadius.toFixed(1));
+          // Punch expanding circular portal iris into the veil (radial-gradient soft edge -> 0 CPU blur!)
+          hole.setAttribute('r', (holeRadius * 1.12).toFixed(1));
           const veilFade = openT < 0.8 ? 1 : Math.max(0, 1 - (openT - 0.8) / 0.2);
           veil.setAttribute('opacity', veilFade.toFixed(3));
 
@@ -476,7 +476,7 @@ export const CombatIntroOverlay: React.FC = () => {
               ? (openT / 0.1) * 0.95
               : Math.max(0, 0.95 * (1 - Math.pow(openT, 1.85)));
           rimOuter.setAttribute('r', rimR.toFixed(1));
-          rimOuter.setAttribute('opacity', (rimOpacity * 0.85).toFixed(3));
+          rimOuter.setAttribute('opacity', (rimOpacity * 0.42).toFixed(3));
           rimCore.setAttribute('r', rimR.toFixed(1));
           rimCore.setAttribute('opacity', rimOpacity.toFixed(3));
 
@@ -695,21 +695,18 @@ export const CombatIntroOverlay: React.FC = () => {
                       <stop offset="72%" stopColor="#f59e0b" />
                       <stop offset="100%" stopColor="#e11d48" />
                     </linearGradient>
-                    <filter id="vsGlowFilter" x="-30%" y="-30%" width="160%" height="160%">
-                      <feGaussianBlur stdDeviation="4" result="blur" />
-                      <feMerge>
-                        <feMergeNode in="blur" />
-                        <feMergeNode in="SourceGraphic" />
-                      </feMerge>
-                    </filter>
                   </defs>
 
-                  {/* Diagonal Blade Slash 1 (Top-Left to Bottom-Right) */}
+                  {/* Diagonal Blade Slash 1 (Top-Left to Bottom-Right) — soft layered glow polygon, 0 SVG blur filters */}
                   <g className="vs-slash-anim" style={{ transformOrigin: '160px 160px' }}>
+                    <polygon
+                      points="24,40 172,146 296,280 148,174"
+                      fill="url(#vsSlashGold)"
+                      opacity="0.34"
+                    />
                     <polygon
                       points="32,48 164,152 288,272 156,168"
                       fill="url(#vsSlashGold)"
-                      filter="url(#vsGlowFilter)"
                     />
                     <line
                       x1="60"
@@ -729,9 +726,13 @@ export const CombatIntroOverlay: React.FC = () => {
                     style={{ transformOrigin: '160px 160px', animationDelay: '35ms' }}
                   >
                     <polygon
+                      points="296,40 148,146 24,280 172,174"
+                      fill="url(#vsSlashCrimson)"
+                      opacity="0.34"
+                    />
+                    <polygon
                       points="288,48 156,152 32,272 164,168"
                       fill="url(#vsSlashCrimson)"
-                      filter="url(#vsGlowFilter)"
                     />
                     <line
                       x1="260"
@@ -853,16 +854,12 @@ export const CombatIntroOverlay: React.FC = () => {
             <stop offset="75%" stopColor="#c084fc" />
             <stop offset="100%" stopColor="#fb7185" />
           </linearGradient>
-          <filter id="portalIrisFeather" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="10" />
-          </filter>
-          <filter id="portalRimGlow" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="8" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+          {/* Pure GPU-friendly soft-feathered iris hole gradient (replaces CPU-heavy SVG feGaussianBlur mask in Firefox!) */}
+          <radialGradient id="portalIrisHoleGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#000000" />
+            <stop offset="82%" stopColor="#000000" />
+            <stop offset="100%" stopColor="#ffffff" />
+          </radialGradient>
           <mask
             id="arenaIrisMask"
             maskUnits="userSpaceOnUse"
@@ -877,8 +874,7 @@ export const CombatIntroOverlay: React.FC = () => {
               cx="500"
               cy="500"
               r="0"
-              fill="#000000"
-              filter="url(#portalIrisFeather)"
+              fill="url(#portalIrisHoleGrad)"
             />
           </mask>
         </defs>
@@ -889,7 +885,7 @@ export const CombatIntroOverlay: React.FC = () => {
           <rect x="-100" y="-100" width="1200" height="1200" fill="url(#portalFactionTint)" />
         </g>
 
-        {/* Expanding Luminous Portal Iris Rim */}
+        {/* Expanding Luminous Portal Iris Rim (layered strokes: 0 SVG blur filters!) */}
         <circle
           ref={irisRimOuterRef}
           cx="500"
@@ -897,9 +893,8 @@ export const CombatIntroOverlay: React.FC = () => {
           r="0"
           fill="none"
           stroke="url(#portalRimGrad)"
-          strokeWidth="28"
+          strokeWidth="36"
           opacity="0"
-          filter="url(#portalRimGlow)"
         />
         <circle
           ref={irisRimCoreRef}
