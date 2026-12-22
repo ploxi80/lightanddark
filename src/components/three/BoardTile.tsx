@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ThreeEvent, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { BOARD_MATRIX } from '../../game/board';
 import { BoardTileData, LUMINANCE_MAX } from '../../game/types';
@@ -13,6 +13,7 @@ import {
 
 export const TILE_SIZE = 1.02;
 export const TILE_STEP = 1.08;
+const NOOP_RAYCAST = () => null;
 
 export function boardToWorld(col: number, row: number): [number, number, number] {
   return [(col - 4) * TILE_STEP, 0, (row - 4) * TILE_STEP];
@@ -31,9 +32,6 @@ const SHIFT_COLORS = [
 
 interface BoardTilesInstancedProps {
   luminancePhase: number;
-  onSelect: (col: number, row: number) => void;
-  onHover: (col: number, row: number) => void;
-  pickGroupRef?: React.RefObject<THREE.Group>;
 }
 
 /**
@@ -42,7 +40,7 @@ interface BoardTilesInstancedProps {
  * as 1 InstancedMesh. Reduces 106 draw calls + 81 useFrame loops -> 9 draw calls + 1 useFrame!
  */
 export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.memo(
-  ({ luminancePhase, onSelect, onHover, pickGroupRef }) => {
+  ({ luminancePhase }) => {
     const lightMeshRef = useRef<THREE.InstancedMesh>(null);
     const darkMeshRef = useRef<THREE.InstancedMesh>(null);
     const shiftMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -262,36 +260,16 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
       }
     });
 
-    const handleClick = (list: BoardTileData[]) => (e: ThreeEvent<MouseEvent>) => {
-      e.stopPropagation();
-      if (e.instanceId === undefined) return;
-      const tile = list[e.instanceId];
-      if (tile) onSelect(tile.col, tile.row);
-    };
-
-    const handlePointerMove = (list: BoardTileData[]) => (e: ThreeEvent<PointerEvent>) => {
-      e.stopPropagation();
-      if (e.instanceId === undefined) return;
-      const tile = list[e.instanceId];
-      if (tile) onHover(tile.col, tile.row);
-    };
-
-    const lightUserData = useMemo(() => ({ boardTiles: lightTiles }), [lightTiles]);
-    const darkUserData = useMemo(() => ({ boardTiles: darkTiles }), [darkTiles]);
-    const shiftUserData = useMemo(() => ({ boardTiles: shiftTiles }), [shiftTiles]);
-
     return (
       <group>
-        {/* Pickable 81-tile InstancedMeshes (used by both mouse and gamepad 3D raycasting) */}
-        <group ref={pickGroupRef}>
+        {/* 81 Visual Board Tiles (picking is handled seamlessly by the 2-triangle Y=0 board plane) */}
+        <group>
           {/* 25 Permanent Light Tiles (1 Draw Call) */}
           <instancedMesh
             ref={lightMeshRef}
             args={[resources.tileGeo, resources.lightMat, lightTiles.length]}
             receiveShadow
-            userData={lightUserData}
-            onClick={handleClick(lightTiles)}
-            onPointerMove={handlePointerMove(lightTiles)}
+            raycast={NOOP_RAYCAST}
             dispose={null}
           />
 
@@ -300,9 +278,7 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
             ref={darkMeshRef}
             args={[resources.tileGeo, resources.darkMat, darkTiles.length]}
             receiveShadow
-            userData={darkUserData}
-            onClick={handleClick(darkTiles)}
-            onPointerMove={handlePointerMove(darkTiles)}
+            raycast={NOOP_RAYCAST}
             dispose={null}
           />
 
@@ -311,9 +287,7 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
             ref={shiftMeshRef}
             args={[resources.tileGeo, resources.shiftMat, shiftTiles.length]}
             receiveShadow
-            userData={shiftUserData}
-            onClick={handleClick(shiftTiles)}
-            onPointerMove={handlePointerMove(shiftTiles)}
+            raycast={NOOP_RAYCAST}
             dispose={null}
           />
         </group>
@@ -337,6 +311,7 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
               material={mat}
               position={[x, 0.008, z]}
               rotation={[-Math.PI / 2, 0, 0]}
+              raycast={NOOP_RAYCAST}
               dispose={null}
             />
           );
@@ -346,6 +321,7 @@ export const BoardTilesInstanced: React.FC<BoardTilesInstancedProps> = React.mem
         <instancedMesh
           ref={prismMeshRef}
           args={[resources.prismGeo, resources.prismMat, powerPoints.length * 4]}
+          raycast={NOOP_RAYCAST}
           dispose={null}
         />
       </group>

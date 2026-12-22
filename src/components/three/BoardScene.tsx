@@ -14,64 +14,43 @@ import { getCoordinateStripTexture } from './textures';
 import { prewarmCombatants3D } from './warmup3D';
 
 const BOARD_RAYCAST_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const PIECE_HIT_HALF_XZ = 0.42;
-const PIECE_HIT_HEIGHT = 1.45;
 const BOARD_HALF_EXTENT = (BOARD_SIZE * TILE_STEP) / 2;
 
-// Shared 12-triangle invisible hitbox for all 36 board pieces (0 GPU draw calls via material.visible=false,
-// cuts mouse & gamepad 3D raycasting from ~154,000 piece triangles down to 432 triangles!)
-const SHARED_PIECE_HITBOX_GEO = new THREE.BoxGeometry(0.84, 1.38, 0.84);
-const SHARED_PIECE_HITBOX_MAT = new THREE.MeshBasicMaterial({ visible: false });
+// Single 2-triangle invisible board plane on Y=0 (0 GPU draw calls, zero occlusion by tall front figures!)
+const SHARED_BOARD_PICK_GEO = new THREE.PlaneGeometry(BOARD_SIZE * TILE_STEP, BOARD_SIZE * TILE_STEP);
+const SHARED_BOARD_PICK_MAT = new THREE.MeshBasicMaterial({ visible: false });
 
 const HOVER_YELLOW = new THREE.Color('#fde047');
 const HOVER_ORANGE = new THREE.Color('#ff7a00');
 const HOVER_RED = new THREE.Color('#ff2424');
 
 /**
- * Pure raycast helper mapping a 3D ray to a board coordinate { col, row }.
- * Tests living 3D piece bounding boxes first (so tall figures can be hovered/clicked
- * accurately from any rotated camera angle), then falls back to the y=0 board plane.
+ * Maps a world-space point (x, z) on the Y=0 board plane directly to a 9x9 tile coordinate.
+ * Covers the entire board seamlessly (including thin tile mortar seams) and returns null outside.
+ */
+export function worldToBoardTile(x: number, z: number): Coord | null {
+  if (Math.abs(x) > BOARD_HALF_EXTENT || Math.abs(z) > BOARD_HALF_EXTENT) {
+    return null;
+  }
+  const col = Math.min(BOARD_SIZE - 1, Math.max(0, Math.floor(x / TILE_STEP + BOARD_SIZE / 2)));
+  const row = Math.min(BOARD_SIZE - 1, Math.max(0, Math.floor(z / TILE_STEP + BOARD_SIZE / 2)));
+  return { col, row };
+}
+
+/**
+ * Pure tile-based raycast helper mapping any 3D ray directly onto the flat Y=0 board plane.
+ * Front/tall 3D figures never occlude tiles behind them — wherever the hover diamond sits is
+ * guaranteed to be the exact tile selected on click or gamepad confirm.
  */
 export function pickBoardTileFromRay(
   ray: THREE.Ray,
-  pieces: readonly BoardPiece[],
+  _pieces: readonly BoardPiece[],
   outHit: THREE.Vector3,
-  tempBox: THREE.Box3
+  _tempBox?: THREE.Box3
 ): Coord | null {
-  let closestDistSq = Infinity;
-  let hitPieceCoord: Coord | null = null;
-
-  for (let i = 0; i < pieces.length; i++) {
-    const p = pieces[i];
-    if (!p.alive) continue;
-    const [wx, , wz] = boardToWorld(p.col, p.row);
-    tempBox.min.set(wx - PIECE_HIT_HALF_XZ, 0, wz - PIECE_HIT_HALF_XZ);
-    tempBox.max.set(wx + PIECE_HIT_HALF_XZ, PIECE_HIT_HEIGHT, wz + PIECE_HIT_HALF_XZ);
-    const hit = ray.intersectBox(tempBox, outHit);
-    if (hit) {
-      const distSq = ray.origin.distanceToSquared(hit);
-      if (distSq < closestDistSq) {
-        closestDistSq = distSq;
-        hitPieceCoord = { col: p.col, row: p.row };
-      }
-    }
-  }
-
-  if (hitPieceCoord) return hitPieceCoord;
-
   const planeHit = ray.intersectPlane(BOARD_RAYCAST_PLANE, outHit);
   if (!planeHit) return null;
-
-  if (Math.abs(planeHit.x) > BOARD_HALF_EXTENT || Math.abs(planeHit.z) > BOARD_HALF_EXTENT) {
-    return null;
-  }
-
-  const col = Math.round(planeHit.x / TILE_STEP + 4);
-  const row = Math.round(planeHit.z / TILE_STEP + 4);
-  if (col < 0 || col >= BOARD_SIZE || row < 0 || row >= BOARD_SIZE) {
-    return null;
-  }
-  return { col, row };
+  return worldToBoardTile(planeHit.x, planeHit.z);
 }
 
 /**
@@ -115,26 +94,19 @@ export function resolveBoardTileFromIntersections(
 }
 
 /**
- * Zero-re-render raycaster projecting the virtual gamepad magic-circle cursor onto the real
- * 3D piece & tile meshes (1:1 triangle-accurate parity with physical mouse picking).
+ * Zero-re-render raycaster projecting the virtual gamepad magic-circle cursor directly onto the
+ * flat Y=0 board plane (1:1 tile-based parity with physical mouse picking, zero piece occlusion!).
  */
-const BoardGamepadRaycaster: React.FC<{
-  piecesGroupRef: React.RefObject<THREE.Group>;
-  tilesPickGroupRef: React.RefObject<THREE.Group>;
-}> = ({ piecesGroupRef, tilesPickGroupRef }) => {
+const BoardGamepadRaycaster: React.FC = () => {
   const { camera, gl } = useThree();
   const raycasterRef = useRef(new THREE.Raycaster());
   const ndcRef = useRef(new THREE.Vector2());
   const hitVecRef = useRef(new THREE.Vector3());
-  const tempBoxRef = useRef(new THREE.Box3());
-  const hitsScratchRef = useRef<THREE.Intersection[]>([]);
-  const pickablesScratchRef = useRef<THREE.Object3D[]>([]);
 
   // Dirty-tracking refs so idle cursor & camera perform 0 raycasts per frame
   const lastXRef = useRef(NaN);
   const lastYRef = useRef(NaN);
   const lastWasActiveOverCanvasRef = useRef(false);
-  const lastPiecesRef = useRef<readonly BoardPiece[] | null>(null);
   const lastCamMatrixRef = useRef(new Float32Array(16));
 
   useFrame(() => {
@@ -167,9 +139,7 @@ const BoardGamepadRaycaster: React.FC<{
       !lastWasActiveOverCanvasRef.current ||
       cx !== lastXRef.current ||
       cy !== lastYRef.current ||
-      camChanged ||
-      st.pieces !== lastPiecesRef.current ||
-      st.moveAnimation !== null;
+      camChanged;
 
     if (!dirty) return;
 
@@ -179,7 +149,6 @@ const BoardGamepadRaycaster: React.FC<{
     lastWasActiveOverCanvasRef.current = true;
     lastXRef.current = cx;
     lastYRef.current = cy;
-    lastPiecesRef.current = st.pieces;
     for (let i = 0; i < 16; i++) {
       prevCam[i] = camElems[i];
     }
@@ -190,25 +159,7 @@ const BoardGamepadRaycaster: React.FC<{
     );
     raycasterRef.current.setFromCamera(ndcRef.current, camera);
 
-    const pickables = pickablesScratchRef.current;
-    pickables.length = 0;
-    if (piecesGroupRef.current) pickables.push(piecesGroupRef.current);
-    if (tilesPickGroupRef.current) pickables.push(tilesPickGroupRef.current);
-
-    let tile: Coord | null;
-    if (pickables.length > 0) {
-      const hits = hitsScratchRef.current;
-      hits.length = 0;
-      raycasterRef.current.intersectObjects(pickables, true, hits);
-      tile = resolveBoardTileFromIntersections(hits);
-    } else {
-      tile = pickBoardTileFromRay(
-        raycasterRef.current.ray,
-        st.pieces,
-        hitVecRef.current,
-        tempBoxRef.current
-      );
-    }
+    const tile = pickBoardTileFromRay(raycasterRef.current.ray, st.pieces, hitVecRef.current);
 
     virtualCursorRuntime.hoveredBoardTile = tile;
 
@@ -576,19 +527,13 @@ const AnimatedBoardPiece: React.FC<{
   hpRatio: number;
   selected: boolean;
   moveAnimation: PieceMoveAnimation | null;
-  onSelect: (col: number, row: number) => void;
-  onHover: (col: number, row: number) => void;
-}> = React.memo(({ piece, hpRatio, selected, moveAnimation, onSelect, onHover }) => {
+}> = React.memo(({ piece, hpRatio, selected, moveAnimation }) => {
   const groupRef = useRef<THREE.Group>(null);
   const initializedRef = useRef(false);
   const settledRef = useRef(true);
   const [targetX, , targetZ] = boardToWorld(piece.col, piece.row);
   const facingY = piece.faction === 'light' ? Math.PI / 2 : -Math.PI / 2;
   const animSeed = useMemo(() => pieceIdleSeed(piece.id), [piece.id]);
-  const boardTileUserData = useMemo(
-    () => ({ boardTile: { col: piece.col, row: piece.row } }),
-    [piece.col, piece.row]
-  );
 
   // Seed position once on mount so React re-renders NEVER clobber in-flight moveAnimation positions
   useLayoutEffect(() => {
@@ -695,22 +640,7 @@ const AnimatedBoardPiece: React.FC<{
   });
 
   return (
-    <group ref={groupRef} rotation={[0, facingY, 0]} userData={boardTileUserData}>
-      {/* Lightweight 12-triangle raycast hitbox proxy (0 GPU draw calls, ~350x faster board hover/click!) */}
-      <mesh
-        geometry={SHARED_PIECE_HITBOX_GEO}
-        material={SHARED_PIECE_HITBOX_MAT}
-        position={[0, 0.69, 0]}
-        onClick={(e) => {
-          e.stopPropagation();
-          onSelect(piece.col, piece.row);
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          onHover(piece.col, piece.row);
-        }}
-        dispose={null}
-      />
+    <group ref={groupRef} rotation={[0, facingY, 0]}>
       <PieceFigure
         unitId={piece.unitId}
         side={piece.faction}
@@ -830,9 +760,6 @@ export const BoardScene: React.FC = () => {
   const selectTile = useArchonStore((s) => s.selectTile);
   const setHoveredTile = useArchonStore((s) => s.setHoveredTile);
 
-  const piecesGroupRef = useRef<THREE.Group>(null);
-  const tilesPickGroupRef = useRef<THREE.Group>(null);
-
   // Ensure both combatants' arena prototypes & projectiles are cached before Arena mounts
   // (0ms cache hit once idle ArenaGpuWarmup has finished; instant fallback for Shapeshifter dark-mimics)
   useEffect(() => {
@@ -898,13 +825,29 @@ export const BoardScene: React.FC = () => {
       {/* 4 Engraved Coordinate Strips (A-I, 1-9) */}
       <BoardCoordinates />
 
-      {/* All 81 Board Tiles (3 InstancedMeshes) + 5 PP Runes + 20 PP Prisms (1 InstancedMesh) */}
-      <BoardTilesInstanced
-        luminancePhase={luminancePhase}
-        onSelect={selectTile}
-        onHover={handleHover}
-        pickGroupRef={tilesPickGroupRef}
+      {/* Single seamless 2-triangle Y=0 Board Picker Plane (0 GPU draw calls, zero occlusion by front/tall figures!) */}
+      <mesh
+        geometry={SHARED_BOARD_PICK_GEO}
+        material={SHARED_BOARD_PICK_MAT}
+        position={[0, 0.002, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        onPointerMove={(e) => {
+          e.stopPropagation();
+          const tile = worldToBoardTile(e.point.x, e.point.z);
+          if (tile) handleHover(tile.col, tile.row);
+          else handleClearHover();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          const tile = worldToBoardTile(e.point.x, e.point.z);
+          if (tile) selectTile(tile.col, tile.row);
+        }}
+        onPointerOut={handleClearHover}
+        dispose={null}
       />
+
+      {/* All 81 Board Tiles (3 InstancedMeshes) + 5 PP Runes + 20 PP Prisms (1 InstancedMesh) */}
+      <BoardTilesInstanced luminancePhase={luminancePhase} />
 
       {/* Isolated Board Highlights (Hover / Selection / Reachable / Spells) */}
       <BoardHighlights />
@@ -912,14 +855,11 @@ export const BoardScene: React.FC = () => {
       {/* Cinematic 3D Combat Transition VFX (Ascension pillar, aura rings, sparks, summoned elemental) */}
       <CombatTransitionVFX />
 
-      {/* Virtual Gamepad Magic Circle -> Exact 3D Mesh Board Raycaster */}
-      <BoardGamepadRaycaster
-        piecesGroupRef={piecesGroupRef}
-        tilesPickGroupRef={tilesPickGroupRef}
-      />
+      {/* Virtual Gamepad Magic Circle -> Pure Y=0 Tile-Based Board Raycaster */}
+      <BoardGamepadRaycaster />
 
-      {/* 3D Pieces (sharing cached merged prototypes! Only the moving piece receives moveAnimation) */}
-      <group ref={piecesGroupRef} onPointerOut={handleClearHover}>
+      {/* 3D Pieces (purely visual — tile selection is 100% tile-based via the Y=0 board plane!) */}
+      <group>
         {livingPieces.map((piece) => {
           const tile = getTile(piece.col, piece.row);
           const hp = getPieceCombatHp(piece, tile, luminancePhase, homePpDrain);
@@ -932,8 +872,6 @@ export const BoardScene: React.FC = () => {
               hpRatio={hpRatio}
               selected={piece.id === selectedPieceId}
               moveAnimation={moveAnimation?.pieceId === piece.id ? moveAnimation : null}
-              onSelect={selectTile}
-              onHover={handleHover}
             />
           );
         })}

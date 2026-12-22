@@ -25,6 +25,7 @@ import {
 import {
   pickBoardTileFromRay,
   resolveBoardTileFromIntersections,
+  worldToBoardTile,
 } from '../../components/three/BoardScene';
 import { boardToWorld } from '../../components/three/BoardTile';
 import {
@@ -885,30 +886,33 @@ describe('Gamepad Magic-Circle Board Controls & Arena Twin-Stick Regression', ()
     expect(input!.fire).toBe(true);
   });
 
-  it('raycasts virtual cursor rays onto 3D piece hitboxes and 9x9 board tiles accurately', () => {
+  it('raycasts virtual cursor and mouse rays strictly onto 9x9 Y=0 board tiles without front-piece occlusion', () => {
     const pieces = createInitialPieces();
     const outHit = new THREE.Vector3();
-    const tempBox = new THREE.Box3();
 
-    // 1. Straight down onto center tile E5 (col=4, row=4) -> empty tile hit via y=0 plane
+    // 1. Straight down onto center tile E5 (col=4, row=4)
     const [cx, , cz] = boardToWorld(4, 4);
     const centerRay = new THREE.Ray(new THREE.Vector3(cx, 10, cz), new THREE.Vector3(0, -1, 0));
-    expect(pickBoardTileFromRay(centerRay, pieces, outHit, tempBox)).toEqual({ col: 4, row: 4 });
+    expect(pickBoardTileFromRay(centerRay, pieces, outHit)).toEqual({ col: 4, row: 4 });
 
-    // 2. Oblique ray from the Light side (+X) intersecting the upper torso (y=1.1) of Wizard on A5 (col=0, row=4)
-    const [wx, , wz] = boardToWorld(0, 4);
-    const pieceOrigin = new THREE.Vector3(wx - 4, 1.1, wz);
-    const pieceDir = new THREE.Vector3(1, 0, 0);
-    const pieceRay = new THREE.Ray(pieceOrigin, pieceDir);
-    expect(pickBoardTileFromRay(pieceRay, pieces, outHit, tempBox)).toEqual({ col: 0, row: 4 });
+    // 2. Oblique camera ray passing directly through a foreground figure (col=1, row=4 at y=1.1)
+    //    aimed at the back-row tile A5 (col=0, row=4) on Y=0 MUST select A5 (zero piece occlusion!)
+    const [ax, , az] = boardToWorld(0, 4);
+    const [bx, , bz] = boardToWorld(1, 4);
+    const camOrigin = new THREE.Vector3(bx + (bx - ax), 2.2, bz);
+    const dirToBackTile = new THREE.Vector3(ax - camOrigin.x, 0 - camOrigin.y, az - camOrigin.z).normalize();
+    const obliqueRay = new THREE.Ray(camOrigin, dirToBackTile);
+    expect(pickBoardTileFromRay(obliqueRay, pieces, outHit)).toEqual({ col: 0, row: 4 });
 
-    // 2b. Occlusion check: horizontal ray from south (+Z) along column 0 hits the closest front piece (row=8) first
-    const frontRay = new THREE.Ray(new THREE.Vector3(wx, 1.1, wz + 6), new THREE.Vector3(0, 0, -1));
-    expect(pickBoardTileFromRay(frontRay, pieces, outHit, tempBox)).toEqual({ col: 0, row: 8 });
+    // 3. Seamless mapping across all corners & tile mortar seams
+    expect(worldToBoardTile(-4.85, -4.85)).toEqual({ col: 0, row: 0 });
+    expect(worldToBoardTile(4.85, 4.85)).toEqual({ col: 8, row: 8 });
+    expect(worldToBoardTile(0.53, 0)).toEqual({ col: 4, row: 4 });
+    expect(worldToBoardTile(0.55, 0)).toEqual({ col: 5, row: 4 });
 
-    // 3. Ray pointing completely outside the board -> null
+    // 4. Ray pointing completely outside the board -> null
     const offBoardRay = new THREE.Ray(new THREE.Vector3(12, 10, 12), new THREE.Vector3(0, -1, 0));
-    expect(pickBoardTileFromRay(offBoardRay, pieces, outHit, tempBox)).toBeNull();
+    expect(pickBoardTileFromRay(offBoardRay, pieces, outHit)).toBeNull();
   });
 
   it('resolves exact 3D piece meshes and instanced tiles for gamepad cursor without oversized hitbox occlusion', () => {
