@@ -35,6 +35,84 @@ export interface VirtualCursorRuntime {
   cameraZoomDelta: number; // >0 = zoom out (L2), <0 = zoom in (L1)
 }
 
+export type ActiveInputDevice = 'mouse' | 'gamepad';
+
+export interface InputDeviceRuntime {
+  lastDevice: ActiveInputDevice;
+  mouseClientX: number;
+  mouseClientY: number;
+  hasMousePos: boolean;
+}
+
+const MOUSE_WAKE_DELTA_PX = 4;
+
+/**
+ * Shared zero-allocation tracker for whether the player is actively using Mouse+Keyboard
+ * or a Gamepad across Board, Menus, and Combat Arena (prevents mouse cursor from hijacking
+ * Gamepad aiming while keeping continuous cursor-aim responsive for Mouse+Keyboard players).
+ */
+export const inputDeviceRuntime: InputDeviceRuntime = {
+  lastDevice: 'mouse',
+  mouseClientX: typeof window !== 'undefined' ? window.innerWidth * 0.5 : 640,
+  mouseClientY: typeof window !== 'undefined' ? window.innerHeight * 0.5 : 360,
+  hasMousePos: false,
+};
+
+export function markMouseInput(clientX: number, clientY: number): void {
+  inputDeviceRuntime.lastDevice = 'mouse';
+  inputDeviceRuntime.mouseClientX = clientX;
+  inputDeviceRuntime.mouseClientY = clientY;
+  inputDeviceRuntime.hasMousePos = true;
+}
+
+/**
+ * Updates stored mouse coordinates and switches active input device back to 'mouse'
+ * once intentional cursor movement (> 4px) is detected (ignoring micro-jitter while on gamepad).
+ */
+export function updateMousePosition(clientX: number, clientY: number): boolean {
+  const prevX = inputDeviceRuntime.mouseClientX;
+  const prevY = inputDeviceRuntime.mouseClientY;
+  const hadPos = inputDeviceRuntime.hasMousePos;
+  inputDeviceRuntime.mouseClientX = clientX;
+  inputDeviceRuntime.mouseClientY = clientY;
+  inputDeviceRuntime.hasMousePos = true;
+  if (!hadPos) {
+    return inputDeviceRuntime.lastDevice === 'mouse';
+  }
+  if (Math.hypot(clientX - prevX, clientY - prevY) > MOUSE_WAKE_DELTA_PX) {
+    inputDeviceRuntime.lastDevice = 'mouse';
+    return true;
+  }
+  return false;
+}
+
+export function markGamepadInput(): void {
+  inputDeviceRuntime.lastDevice = 'gamepad';
+}
+
+export function hasGamepadCombatActivity(gp: CombatControlInput | null): boolean {
+  if (!gp) return false;
+  return (
+    Math.hypot(gp.moveX, gp.moveZ) > 0.1 ||
+    (gp.aimX !== undefined && gp.aimZ !== undefined) ||
+    gp.fire
+  );
+}
+
+/**
+ * Pure rule determining whether continuous mouse-cursor aiming should drive fighter facing in Arena.
+ * Active only for single-player human fighters when Mouse+Keyboard is the active input device.
+ */
+export function shouldUseMouseAim(
+  gameMode: GameMode,
+  isPlayer2: boolean,
+  device: ActiveInputDevice,
+  hasMousePos: boolean
+): boolean {
+  if (gameMode === '2p_local' || isPlayer2) return false;
+  return device === 'mouse' && hasMousePos;
+}
+
 /**
  * Shared zero-allocation runtime bridging the DOM MagicCircleCursor loop
  * with the Three.js BoardGamepadRaycaster and CameraRig without React re-renders.

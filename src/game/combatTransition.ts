@@ -17,6 +17,18 @@ export const ARENA_REVEAL_OPEN_MS = 780;
 export const ARENA_REVEAL_TOTAL_MS = ARENA_REVEAL_HOLD_MS + ARENA_REVEAL_OPEN_MS;
 export const ARENA_COUNTDOWN_DELAY_SEC = 0.85;
 
+export const BOARD_RETURN_CLOSE_MS = ARENA_FLASH_MS;
+export const COMBAT_FINISH_DELAY_MS = 1500;
+export const COMBAT_RETURN_PORTAL_START_MS = COMBAT_FINISH_DELAY_MS - BOARD_RETURN_CLOSE_MS;
+
+export interface BoardReturnCloseSample {
+  elapsedMs: number;
+  closeT: number; // 0..1 linear across BOARD_RETURN_CLOSE_MS
+  sealAlpha: number; // 0..1 easeInOutQuad reaching full opaque seal before board swap
+  easedClose: number; // 0..1 easeOutCubic for contracting rune mandala & bloom
+  isComplete: boolean;
+}
+
 export const COMBAT_DUEL_SEPARATION_X = 1.15;
 export const COMBAT_DUEL_APPROACH_OFFSET_X = 0.48;
 export const COMBAT_DUEL_LIFT_Y = 1.45;
@@ -115,6 +127,25 @@ export function sampleArenaReveal(startedAtMs: number, nowMs: number): ArenaReve
     irisProgress: easeInOutCubic(openT),
     arrivalT,
     isComplete: elapsedMs >= ARENA_REVEAL_TOTAL_MS,
+  };
+}
+
+/**
+ * Samples the closing Arcane Portal Ornament played at the end of Combat Arena
+ * right before returning to the strategy board (mirrors the late board->arena seal).
+ */
+export function sampleBoardReturnClose(
+  startedAtMs: number,
+  nowMs: number
+): BoardReturnCloseSample {
+  const elapsedMs = Math.max(0, nowMs - startedAtMs);
+  const closeT = Math.max(0, Math.min(1, elapsedMs / Math.max(1, BOARD_RETURN_CLOSE_MS)));
+  return {
+    elapsedMs,
+    closeT,
+    sealAlpha: easeInOutQuad(Math.min(1, closeT / 0.78)),
+    easedClose: easeOutCubic(closeT),
+    isComplete: elapsedMs >= BOARD_RETURN_CLOSE_MS,
   };
 }
 

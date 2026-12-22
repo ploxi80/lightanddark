@@ -271,6 +271,8 @@ export interface ArchonStore {
   combatSetup: CombatSetup | null;
   combatTransition: CombatTransitionState | null;
   arenaRevealStartedAt: number | null;
+  boardReturnCloseStartedAt: number | null;
+  boardRevealStartedAt: number | null;
   lastCombatOutcome: CombatOutcome | null;
   victory: VictoryState | null;
   logs: GameLogEntry[];
@@ -327,6 +329,8 @@ export interface ArchonStore {
   // Actions — Combat Flow
   enterCombatFromTransition: () => void;
   clearArenaReveal: () => void;
+  startBoardReturnClose: () => void;
+  clearBoardReveal: () => void;
   resolveCombat: (outcome: CombatOutcome) => void;
 
   // Helpers
@@ -505,6 +509,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
       combatSetup: null,
       combatTransition: null,
       arenaRevealStartedAt: null,
+      boardReturnCloseStartedAt: null,
+      boardRevealStartedAt: hadCombat ? performance.now() : null,
       phase: victory ? 'gameover' : 'board',
       canResumeGame: false,
       resumePhase: null,
@@ -578,6 +584,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     combatSetup: null,
     combatTransition: null,
     arenaRevealStartedAt: null,
+    boardReturnCloseStartedAt: null,
+    boardRevealStartedAt: null,
     lastCombatOutcome: null,
     victory: null,
     logs: [],
@@ -636,6 +644,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
         combatSetup: null,
         combatTransition: null,
         arenaRevealStartedAt: null,
+        boardReturnCloseStartedAt: null,
+        boardRevealStartedAt: null,
         lastCombatOutcome: null,
         victory: null,
         logs: [
@@ -661,6 +671,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           canResumeGame: false,
           resumePhase: null,
           arenaRevealStartedAt: null,
+          boardReturnCloseStartedAt: null,
+          boardRevealStartedAt: null,
           rulesOpen: false,
           gameOptionsOpen: false,
           settingsOpen: false,
@@ -688,6 +700,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           combatSetup: isResumableCombat ? state.combatSetup : null,
           combatTransition: null,
           arenaRevealStartedAt: null,
+          boardReturnCloseStartedAt: null,
+          boardRevealStartedAt: null,
           aiThinking: false,
         };
       }),
@@ -1570,6 +1584,8 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
           combatTransition: null,
           moveAnimation: null,
           arenaRevealStartedAt: performance.now(),
+          boardReturnCloseStartedAt: null,
+          boardRevealStartedAt: null,
         });
       }
     },
@@ -1577,6 +1593,19 @@ export const useArchonStore = create<ArchonStore>((set, get) => {
     clearArenaReveal: () => {
       if (get().arenaRevealStartedAt !== null) {
         set({ arenaRevealStartedAt: null });
+      }
+    },
+
+    startBoardReturnClose: () => {
+      const st = get();
+      if (st.phase === 'combat' && st.boardReturnCloseStartedAt === null) {
+        set({ boardReturnCloseStartedAt: performance.now() });
+      }
+    },
+
+    clearBoardReveal: () => {
+      if (get().boardRevealStartedAt !== null) {
+        set({ boardRevealStartedAt: null });
       }
     },
 

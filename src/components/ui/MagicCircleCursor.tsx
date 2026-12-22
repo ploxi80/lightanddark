@@ -3,8 +3,11 @@ import { useArchonStore } from '../../game/store';
 import { canFactionCastAnySpell } from '../../game/spells';
 import {
   BoardGamepadController,
+  markGamepadInput,
+  markMouseInput,
   resetVirtualCursorCamera,
   resolveActiveGamepadSlot,
+  updateMousePosition,
   virtualCursorRuntime,
 } from '../../game/gamepad';
 
@@ -92,10 +95,11 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
 
     const onPointerMove = (e: PointerEvent) => {
       if (!e.isTrusted || e.pointerType !== 'mouse') return;
+      const movedEnough = updateMousePosition(e.clientX, e.clientY);
       const prev = lastMousePosRef.current;
       lastMousePosRef.current = { x: e.clientX, y: e.clientY };
       if (!prev) return;
-      if (Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 4) {
+      if (movedEnough || Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 4) {
         preferGamepadRef.current = false;
         clearHoverAttr();
       }
@@ -103,6 +107,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
 
     const onMouseDown = (e: MouseEvent) => {
       if (!e.isTrusted) return;
+      markMouseInput(e.clientX, e.clientY);
       preferGamepadRef.current = false;
       clearHoverAttr();
     };
@@ -195,6 +200,7 @@ export const MagicCircleCursor: React.FC<MagicCircleCursorProps> = ({ connectedG
 
       if (frame.anyActivity) {
         preferGamepadRef.current = true;
+        markGamepadInput();
       }
 
       const shouldShow = preferGamepadRef.current;

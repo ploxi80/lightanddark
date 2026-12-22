@@ -28,7 +28,7 @@ export function computeTurnBannerDelayMs(
     case 'new_game':
       return 60;
     case 'combat':
-      return 120;
+      return 780;
     case 'spell':
       return 320;
     case 'move':

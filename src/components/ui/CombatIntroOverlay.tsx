@@ -8,6 +8,7 @@ import {
   easeInOutQuad,
   easeOutCubic,
   sampleArenaReveal,
+  sampleBoardReturnClose,
   sampleCombatTransition,
 } from '../../game/combatTransition';
 import { CombatParticipant, Side } from '../../game/types';
@@ -233,6 +234,9 @@ export const CombatIntroOverlay: React.FC = () => {
   const combatTransition = useArchonStore((s) => s.combatTransition);
   const arenaRevealStartedAt = useArchonStore((s) => s.arenaRevealStartedAt);
   const clearArenaReveal = useArchonStore((s) => s.clearArenaReveal);
+  const boardReturnCloseStartedAt = useArchonStore((s) => s.boardReturnCloseStartedAt);
+  const boardRevealStartedAt = useArchonStore((s) => s.boardRevealStartedAt);
+  const clearBoardReveal = useArchonStore((s) => s.clearBoardReveal);
 
   const [stage, setStage] = useState<CombatTransitionStage>('approach');
   const [portalClosing, setPortalClosing] = useState(false);
@@ -249,6 +253,9 @@ export const CombatIntroOverlay: React.FC = () => {
 
   const isTransition = phase === 'transition' && combatSetup !== null;
   const isReveal = phase === 'combat' && combatSetup !== null && arenaRevealStartedAt !== null;
+  const isBoardReturnClose = phase === 'combat' && boardReturnCloseStartedAt !== null;
+  const isBoardReveal =
+    (phase === 'board' || phase === 'gameover') && boardRevealStartedAt !== null;
 
   useEffect(() => {
     if (phase !== 'transition' || !combatTransition) {
@@ -288,10 +295,19 @@ export const CombatIntroOverlay: React.FC = () => {
     };
   }, [phase, combatTransition]);
 
-  // Continuous 60 FPS animation driver spanning Portal Close (late transition) -> Hold -> Iris Open (early combat)
+  // Continuous 60 FPS animation driver spanning:
+  // 1) Board -> Arena: Portal Close (late transition) -> Hold -> Iris Open (early combat)
+  // 2) Arena -> Board: Portal Close (late KO banner) -> Hold -> Iris Open (returning to board/gameover)
   useEffect(() => {
     const activeClose = isTransition && portalClosing && combatTransition !== null;
-    if (!activeClose && !isReveal) {
+    const activeBoardClose = isBoardReturnClose && boardReturnCloseStartedAt !== null;
+    const activeRevealStart = isReveal
+      ? arenaRevealStartedAt
+      : isBoardReveal
+      ? boardRevealStartedAt
+      : null;
+
+    if (!activeClose && !activeBoardClose && activeRevealStart === null) {
       if (portalSvgRef.current) {
         portalSvgRef.current.style.opacity = '0';
       }
@@ -319,13 +335,23 @@ export const CombatIntroOverlay: React.FC = () => {
 
       svg.style.opacity = '1';
 
-      if (activeClose && combatTransition) {
-        const sample = sampleCombatTransition(combatTransition, now);
-        const closeT = sample.flashT; // 0..1 across final ARENA_FLASH_MS (380ms)
-        const sealAlpha = easeInOutQuad(Math.min(1, closeT / 0.78));
-        const easedClose = easeOutCubic(closeT);
+      if ((activeClose && combatTransition) || (activeBoardClose && boardReturnCloseStartedAt !== null)) {
+        let closeT: number;
+        let sealAlpha: number;
+        let easedClose: number;
+        if (activeClose && combatTransition) {
+          const sample = sampleCombatTransition(combatTransition, now);
+          closeT = sample.flashT;
+          sealAlpha = easeInOutQuad(Math.min(1, closeT / 0.78));
+          easedClose = easeOutCubic(closeT);
+        } else {
+          const sample = sampleBoardReturnClose(boardReturnCloseStartedAt!, now);
+          closeT = sample.closeT;
+          sealAlpha = sample.sealAlpha;
+          easedClose = sample.easedClose;
+        }
 
-        // Seal screen completely before enterCombatFromTransition() mounts the Arena
+        // Seal screen completely before switching between Board and Arena
         veil.setAttribute('opacity', sealAlpha.toFixed(3));
         hole.setAttribute('r', '0');
 
@@ -360,13 +386,16 @@ export const CombatIntroOverlay: React.FC = () => {
         return;
       }
 
-      if (isReveal && arenaRevealStartedAt !== null) {
+      if (activeRevealStart !== null) {
         revealFrameCount += 1;
 
-        // Guarantee at least 2 rendered frames after Arena mount before opening the iris
-        // so any first-time GPU shader compile completes 100% invisibly behind the sealed portal!
+        // Guarantee at least 2 rendered frames after scene mount before opening the iris
+        // so any GPU shader/scene mount completes 100% invisibly behind the sealed portal!
         if (revealFrameCount <= 2) {
-          const h = Math.min(1, Math.max(0, (now - arenaRevealStartedAt) / Math.max(1, ARENA_REVEAL_HOLD_MS)));
+          const h = Math.min(
+            1,
+            Math.max(0, (now - activeRevealStart) / Math.max(1, ARENA_REVEAL_HOLD_MS))
+          );
           veil.setAttribute('opacity', '1');
           hole.setAttribute('r', '0');
           const pulseScale = 0.92 + h * 0.14;
@@ -389,19 +418,17 @@ export const CombatIntroOverlay: React.FC = () => {
         }
 
         if (revealOpenAnchorMs === null) {
-          // If the first 2 frames stalled beyond ARENA_REVEAL_HOLD_MS (first-time GPU compile),
-          // re-anchor the iris opening so it still plays smoothly from openT = 0 without jumping!
-          const elapsedSinceStart = now - arenaRevealStartedAt;
+          const elapsedSinceStart = now - activeRevealStart;
           revealOpenAnchorMs =
             elapsedSinceStart > ARENA_REVEAL_HOLD_MS + 40
               ? now - ARENA_REVEAL_HOLD_MS
-              : arenaRevealStartedAt;
+              : activeRevealStart;
         }
 
         const reveal = sampleArenaReveal(revealOpenAnchorMs, now);
 
         if (reveal.stage === 'hold') {
-          // 100% opaque seal while Arena mounts & warms up shaders (zero visible hitch!)
+          // 100% opaque seal while scene mounts & warms up shaders (zero visible hitch!)
           const h = reveal.holdT;
           veil.setAttribute('opacity', '1');
           hole.setAttribute('r', '0');
@@ -471,7 +498,7 @@ export const CombatIntroOverlay: React.FC = () => {
           );
           innerRune.setAttribute('opacity', (runeOpacity * 0.82).toFixed(3));
 
-          // Core flash dissolves swiftly so the newly revealed Arena center is immediately crisp
+          // Core flash dissolves swiftly so the revealed center is immediately crisp
           const bloomOpacity = Math.max(0, 1 - openT * 3.1);
           bloom.setAttribute('r', (315 + openT * 140).toFixed(1));
           bloom.setAttribute('opacity', bloomOpacity.toFixed(3));
@@ -480,32 +507,57 @@ export const CombatIntroOverlay: React.FC = () => {
           return;
         }
 
-        // Complete -> clean unmount (0 DOM overhead during combat)
+        // Complete -> clean unmount (0 DOM overhead during combat or board play)
         svg.style.opacity = '0';
-        clearArenaReveal();
+        if (isReveal) {
+          clearArenaReveal();
+        } else if (isBoardReveal) {
+          clearBoardReveal();
+        }
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isTransition, isReveal, portalClosing, combatTransition, arenaRevealStartedAt, clearArenaReveal]);
+  }, [
+    isTransition,
+    isReveal,
+    isBoardReturnClose,
+    isBoardReveal,
+    portalClosing,
+    combatTransition,
+    arenaRevealStartedAt,
+    boardReturnCloseStartedAt,
+    boardRevealStartedAt,
+    clearArenaReveal,
+    clearBoardReveal,
+  ]);
 
-  if (!isTransition && !isReveal) return null;
+  if (!isTransition && !isReveal && !isBoardReturnClose && !isBoardReveal) return null;
 
   const leftParticipant =
-    combatSetup.attacker.originalFaction === 'light' ? combatSetup.attacker : combatSetup.defender;
+    isTransition && combatSetup
+      ? combatSetup.attacker.originalFaction === 'light'
+        ? combatSetup.attacker
+        : combatSetup.defender
+      : null;
   const rightParticipant =
-    combatSetup.attacker.originalFaction === 'dark' ? combatSetup.attacker : combatSetup.defender;
+    isTransition && combatSetup
+      ? combatSetup.attacker.originalFaction === 'dark'
+        ? combatSetup.attacker
+        : combatSetup.defender
+      : null;
 
-  const leftIsAttacker = combatSetup.attacker.originalFaction === 'light';
-  const lumTag = getLuminanceTag(combatSetup.tileLuminance);
+  const leftIsAttacker = Boolean(combatSetup && combatSetup.attacker.originalFaction === 'light');
+  const lumTag = combatSetup ? getLuminanceTag(combatSetup.tileLuminance) : null;
   const isAscendOrClash = stage === 'ascend' || stage === 'clash';
   const isClash = stage === 'clash';
+  const portalZClass = isBoardReturnClose || isBoardReveal ? 'z-[42]' : 'z-30';
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 overflow-hidden select-none">
+    <div className={`pointer-events-none fixed inset-0 ${portalZClass} overflow-hidden select-none`}>
       {/* VS Showdown Layer (rendered during board -> combat transition, smoothly pulls into portal on close) */}
-      {isTransition && (
+      {isTransition && combatSetup && leftParticipant && rightParticipant && lumTag && (
         <>
           {/* Subtle Cinematic Top & Bottom Letterbox Vignette */}
           <div

@@ -9,9 +9,20 @@ import {
   samplePhoenixFireball,
   stepCombatSimulation,
 } from '../../game/combatSim';
-import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
+import {
+  CombatControlInput,
+  hasGamepadCombatActivity,
+  inputDeviceRuntime,
+  markGamepadInput,
+  markMouseInput,
+  pollGamepadCombatInput,
+  shouldUseMouseAim,
+  updateMousePosition,
+} from '../../game/gamepad';
 import {
   ARENA_COUNTDOWN_DELAY_SEC,
+  COMBAT_FINISH_DELAY_MS,
+  COMBAT_RETURN_PORTAL_START_MS,
   easeOutCubic,
   sampleArenaReveal,
 } from '../../game/combatTransition';
@@ -568,6 +579,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
   const gameMode = useArchonStore((s) => s.gameMode);
   const difficulty = useArchonStore((s) => s.difficulty);
   const resolveCombat = useArchonStore((s) => s.resolveCombat);
+  const startBoardReturnClose = useArchonStore((s) => s.startBoardReturnClose);
   const isFactionAi = useArchonStore((s) => s.isFactionAi);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -593,8 +605,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
   useEffect(() => {
     const keys = new Set<string>();
     let mouseFire = false;
-    let mouseClientX = window.innerWidth / 2;
-    let mouseClientY = window.innerHeight / 2;
     let wasPaused = pausedRef.current;
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -605,18 +615,20 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     };
     const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 0 && e.target === canvasRef.current) {
-        mouseClientX = e.clientX;
-        mouseClientY = e.clientY;
-        mouseFire = true;
+      if (e.isTrusted && e.button === 0) {
+        markMouseInput(e.clientX, e.clientY);
+        if (e.target === canvasRef.current) {
+          mouseFire = true;
+        }
       }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) mouseFire = false;
     };
     const onMouseMove = (e: MouseEvent) => {
-      mouseClientX = e.clientX;
-      mouseClientY = e.clientY;
+      if (e.isTrusted) {
+        updateMousePosition(e.clientX, e.clientY);
+      }
     };
     const onBlur = () => {
       keys.clear();
@@ -677,6 +689,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     let fightBannerTimer = 0;
     let hudTimer = 0;
     let finishTimestamp: number | null = null;
+    let returnPortalStarted = false;
     let resolved = false;
     let shake = 0;
     let lastNow = performance.now();
@@ -697,6 +710,12 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       let aimX: number | undefined;
       let aimZ: number | undefined;
 
+      const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
+      const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
+      if (hasGamepadCombatActivity(gp)) {
+        markGamepadInput();
+      }
+
       if (!isPlayer2) {
         if (keys.has('KeyA') || (!isTwoPlayer && keys.has('ArrowLeft'))) moveX -= 1;
         if (keys.has('KeyD') || (!isTwoPlayer && keys.has('ArrowRight'))) moveX += 1;
@@ -704,13 +723,25 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
         if (keys.has('KeyS') || (!isTwoPlayer && keys.has('ArrowDown'))) moveZ += 1;
         fire = keys.has('Space') || keys.has('KeyF') || (!isTwoPlayer && mouseFire);
 
-        if (!isTwoPlayer && mouseFire) {
+        // Continuous mouse-cursor aiming when using Mouse+Keyboard (never on Gamepad!)
+        if (
+          shouldUseMouseAim(
+            gameMode,
+            isPlayer2,
+            inputDeviceRuntime.lastDevice,
+            inputDeviceRuntime.hasMousePos
+          )
+        ) {
           const rect = canvas.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
-            const normX = (mouseClientX - rect.left) / rect.width - 0.5;
-            const normZ = (mouseClientY - rect.top) / rect.height - 0.5;
-            aimX = normX * TOTAL_WORLD_SPAN - fighterX;
-            aimZ = normZ * TOTAL_WORLD_SPAN - fighterZ;
+            const normX = (inputDeviceRuntime.mouseClientX - rect.left) / rect.width - 0.5;
+            const normZ = (inputDeviceRuntime.mouseClientY - rect.top) / rect.height - 0.5;
+            const dx = normX * TOTAL_WORLD_SPAN - fighterX;
+            const dz = normZ * TOTAL_WORLD_SPAN - fighterZ;
+            if (Math.hypot(dx, dz) > 0.15) {
+              aimX = dx;
+              aimZ = dz;
+            }
           }
         }
       } else {
@@ -721,8 +752,6 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
         fire = keys.has('Enter') || keys.has('KeyM') || keys.has('Numpad0');
       }
 
-      const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
-      const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
       if (gp) {
         if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
           moveX = gp.moveX;
@@ -838,9 +867,16 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
       if (sim.finished && sim.outcome && !resolved) {
         if (finishTimestamp === null) {
           finishTimestamp = performance.now();
-        } else if (performance.now() - finishTimestamp >= 1500) {
-          resolved = true;
-          resolveCombat(sim.outcome);
+        } else {
+          const elapsedFinish = performance.now() - finishTimestamp;
+          if (!returnPortalStarted && elapsedFinish >= COMBAT_RETURN_PORTAL_START_MS) {
+            returnPortalStarted = true;
+            startBoardReturnClose();
+          }
+          if (elapsedFinish >= COMBAT_FINISH_DELAY_MS) {
+            resolved = true;
+            resolveCombat(sim.outcome);
+          }
         }
       }
 
@@ -1939,6 +1975,7 @@ export const CombatArena2DView: React.FC<CombatArena2DViewProps> = ({
     onCombatEvents,
     onHudUpdate,
     resolveCombat,
+    startBoardReturnClose,
   ]);
 
   const bgGradient =

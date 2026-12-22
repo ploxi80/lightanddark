@@ -7,8 +7,14 @@ import {
   DEFAULT_GAMEPAD_DEADZONE,
   DEFAULT_GAMEPAD_SENSITIVITY,
   getGamepadBySlot,
+  hasGamepadCombatActivity,
+  inputDeviceRuntime,
+  markGamepadInput,
+  markMouseInput,
   readGamepadCombatInput,
   resolveActiveGamepadSlot,
+  shouldUseMouseAim,
+  updateMousePosition,
 } from '../gamepad';
 import { getTaperedTubeGeo } from '../../components/three/models/geometryUtils';
 import { prewarmCombatants3D } from '../../components/three/warmup3D';
@@ -76,12 +82,16 @@ import {
   ARENA_REVEAL_OPEN_MS,
   ARENA_REVEAL_TOTAL_MS,
   ASCEND_DURATION_MS,
+  BOARD_RETURN_CLOSE_MS,
   CLASH_HOLD_MS,
   COMBAT_DUEL_LIFT_Y,
   COMBAT_DUEL_SEPARATION_X,
+  COMBAT_FINISH_DELAY_MS,
+  COMBAT_RETURN_PORTAL_START_MS,
   computeTransitionFighterPose3D,
   createCombatTransitionState,
   sampleArenaReveal,
+  sampleBoardReturnClose,
   sampleCombatTransition,
   SUMMON_APPROACH_MS,
 } from '../combatTransition';
@@ -2972,5 +2982,90 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
       expect(getPiecePrototype(id, true, false)).toBe(darkMimic);
       expect(avgProtoLuminance(darkMimic)).toBeLessThan(avgProtoLuminance(std) * 0.78);
     }
+  });
+
+  it('drives symmetrical Arcane Portal return transition back to board and separates Mouse vs Gamepad aiming', () => {
+    // 1. Symmetrical Board Return Portal timing & monotonic seal sampler
+    expect(COMBAT_RETURN_PORTAL_START_MS + BOARD_RETURN_CLOSE_MS).toBe(COMBAT_FINISH_DELAY_MS);
+    const s0 = sampleBoardReturnClose(1000, 1000);
+    const sMid = sampleBoardReturnClose(1000, 1000 + BOARD_RETURN_CLOSE_MS * 0.5);
+    const sEnd = sampleBoardReturnClose(1000, 1000 + BOARD_RETURN_CLOSE_MS);
+    expect(s0.closeT).toBe(0);
+    expect(s0.sealAlpha).toBe(0);
+    expect(s0.isComplete).toBe(false);
+    expect(sMid.sealAlpha).toBeGreaterThan(0.5);
+    expect(sEnd.closeT).toBe(1);
+    expect(sEnd.sealAlpha).toBe(1);
+    expect(sEnd.isComplete).toBe(true);
+
+    // 2. Store lifecycle: startBoardReturnClose -> resolveCombat sets boardRevealStartedAt -> clearBoardReveal
+    const store = useArchonStore.getState();
+    store.startNewGame({ gameMode: '2p_local' });
+    const lightKnight = useArchonStore
+      .getState()
+      .pieces.find((p) => p.faction === 'light' && p.unitId === 'knight')!;
+    const darkGoblin = useArchonStore
+      .getState()
+      .pieces.find((p) => p.faction === 'dark' && p.unitId === 'goblin')!;
+    // Place them adjacent and initiate combat
+    useArchonStore.setState({
+      pieces: useArchonStore.getState().pieces.map((p) =>
+        p.id === lightKnight.id
+          ? { ...p, col: 3, row: 4 }
+          : p.id === darkGoblin.id
+          ? { ...p, col: 4, row: 4 }
+          : p
+      ),
+    });
+    useArchonStore.getState().executeMove(lightKnight.id, 4, 4);
+    useArchonStore.getState().enterCombatFromTransition();
+    expect(useArchonStore.getState().phase).toBe('combat');
+    expect(useArchonStore.getState().boardReturnCloseStartedAt).toBeNull();
+
+    useArchonStore.getState().startBoardReturnClose();
+    expect(useArchonStore.getState().boardReturnCloseStartedAt).not.toBeNull();
+
+    useArchonStore.getState().resolveCombat({
+      winner: 'attacker',
+      attackerRemainingHp: 6,
+      defenderRemainingHp: 0,
+      durationSec: 4.2,
+    });
+    expect(useArchonStore.getState().phase).toBe('board');
+    expect(useArchonStore.getState().boardReturnCloseStartedAt).toBeNull();
+    expect(useArchonStore.getState().boardRevealStartedAt).not.toBeNull();
+
+    useArchonStore.getState().clearBoardReveal();
+    expect(useArchonStore.getState().boardRevealStartedAt).toBeNull();
+
+    // Turn banner waits for portal iris opening after combat
+    expect(computeTurnBannerDelayMs('combat', null, 0)).toBeGreaterThanOrEqual(700);
+
+    // 3. Mouse vs Gamepad continuous aiming switch
+    markMouseInput(400, 300);
+    expect(inputDeviceRuntime.lastDevice).toBe('mouse');
+    expect(shouldUseMouseAim('1p_light', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(true);
+    expect(shouldUseMouseAim('1p_dark', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(true);
+    expect(shouldUseMouseAim('2p_local', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(false);
+    expect(shouldUseMouseAim('1p_light', true, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(false);
+
+    // Gamepad activity immediately disables mouse aiming
+    expect(hasGamepadCombatActivity({ moveX: 0, moveZ: 0, fire: false })).toBe(false);
+    expect(hasGamepadCombatActivity({ moveX: 0.5, moveZ: 0, fire: false })).toBe(true);
+    expect(hasGamepadCombatActivity({ moveX: 0, moveZ: 0, aimX: 0.7, aimZ: 0.2, fire: false })).toBe(true);
+    expect(hasGamepadCombatActivity({ moveX: 0, moveZ: 0, fire: true })).toBe(true);
+
+    markGamepadInput();
+    expect(inputDeviceRuntime.lastDevice).toBe('gamepad');
+    expect(shouldUseMouseAim('1p_light', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(false);
+
+    // Tiny 1-2px desk jitter must NOT wake mouse mode while on gamepad
+    expect(updateMousePosition(401, 301)).toBe(false);
+    expect(inputDeviceRuntime.lastDevice).toBe('gamepad');
+
+    // Intentional mouse movement (> 4px) immediately re-enables mouse aiming
+    expect(updateMousePosition(420, 300)).toBe(true);
+    expect(inputDeviceRuntime.lastDevice).toBe('mouse');
+    expect(shouldUseMouseAim('1p_light', false, inputDeviceRuntime.lastDevice, inputDeviceRuntime.hasMousePos)).toBe(true);
   });
 });

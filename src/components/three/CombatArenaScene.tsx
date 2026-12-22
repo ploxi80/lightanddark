@@ -10,9 +10,20 @@ import {
   samplePhoenixFireball,
   stepCombatSimulation,
 } from '../../game/combatSim';
-import { CombatControlInput, pollGamepadCombatInput } from '../../game/gamepad';
+import {
+  CombatControlInput,
+  hasGamepadCombatActivity,
+  inputDeviceRuntime,
+  markGamepadInput,
+  markMouseInput,
+  pollGamepadCombatInput,
+  shouldUseMouseAim,
+  updateMousePosition,
+} from '../../game/gamepad';
 import {
   ARENA_COUNTDOWN_DELAY_SEC,
+  COMBAT_FINISH_DELAY_MS,
+  COMBAT_RETURN_PORTAL_START_MS,
   easeOutCubic,
   sampleArenaReveal,
 } from '../../game/combatTransition';
@@ -464,9 +475,10 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
   const difficulty = useArchonStore((s) => s.difficulty);
   const graphicsQuality = useArchonStore((s) => s.graphicsQuality);
   const resolveCombat = useArchonStore((s) => s.resolveCombat);
+  const startBoardReturnClose = useArchonStore((s) => s.startBoardReturnClose);
   const isFactionAi = useArchonStore((s) => s.isFactionAi);
 
-  const { camera, pointer, raycaster, gl } = useThree();
+  const { camera, raycaster, gl } = useThree();
 
   const combatRef = useRef<CombatState | null>(null);
   if (!combatRef.current) {
@@ -525,10 +537,12 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     () => new THREE.Plane(new THREE.Vector3(0, 1, 0), -ARENA_PROJECTILE_AIM_WORLD_Y),
     []
   );
+  const mouseNdcVec = useMemo(() => new THREE.Vector2(), []);
   const mouseWorldVec = useMemo(() => new THREE.Vector3(), []);
 
   const hudTimerRef = useRef(0);
   const finishTimerRef = useRef<number | null>(null);
+  const returnPortalStartedRef = useRef(false);
   const resolvedRef = useRef(false);
 
   const biome: 'light' | 'mid' | 'dark' =
@@ -563,12 +577,20 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       keysRef.current.delete(e.code);
     };
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button === 0 && e.target === gl.domElement) {
-        mouseFireRef.current = true;
+      if (e.isTrusted && e.button === 0) {
+        markMouseInput(e.clientX, e.clientY);
+        if (e.target === gl.domElement) {
+          mouseFireRef.current = true;
+        }
       }
     };
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) mouseFireRef.current = false;
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (e.isTrusted) {
+        updateMousePosition(e.clientX, e.clientY);
+      }
     };
     const onBlur = () => {
       keysRef.current.clear();
@@ -579,12 +601,14 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
     window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('blur', onBlur);
     };
   }, [gl]);
@@ -604,6 +628,12 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     let aimX: number | undefined;
     let aimZ: number | undefined;
 
+    const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
+    const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
+    if (hasGamepadCombatActivity(gp)) {
+      markGamepadInput();
+    }
+
     if (!isPlayer2) {
       if (keys.has('KeyA') || (!isTwoPlayer && keys.has('ArrowLeft'))) moveX -= 1;
       if (keys.has('KeyD') || (!isTwoPlayer && keys.has('ArrowRight'))) moveX += 1;
@@ -614,11 +644,30 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
         keys.has('KeyF') ||
         (!isTwoPlayer && mouseFireRef.current);
 
-      if (!isTwoPlayer && mouseFireRef.current) {
-        raycaster.setFromCamera(pointer, camera);
-        if (raycaster.ray.intersectPlane(aimPlane, mouseWorldVec)) {
-          aimX = mouseWorldVec.x - fighterX;
-          aimZ = mouseWorldVec.z - fighterZ;
+      // Continuous mouse-cursor aiming on projectile plane Y=0.78 when using Mouse+Keyboard (never on Gamepad!)
+      if (
+        shouldUseMouseAim(
+          gameMode,
+          isPlayer2,
+          inputDeviceRuntime.lastDevice,
+          inputDeviceRuntime.hasMousePos
+        )
+      ) {
+        const rect = gl.domElement.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          mouseNdcVec.set(
+            ((inputDeviceRuntime.mouseClientX - rect.left) / rect.width) * 2 - 1,
+            -((inputDeviceRuntime.mouseClientY - rect.top) / rect.height) * 2 + 1
+          );
+          raycaster.setFromCamera(mouseNdcVec, camera);
+          if (raycaster.ray.intersectPlane(aimPlane, mouseWorldVec)) {
+            const dx = mouseWorldVec.x - fighterX;
+            const dz = mouseWorldVec.z - fighterZ;
+            if (Math.hypot(dx, dz) > 0.15) {
+              aimX = dx;
+              aimZ = dz;
+            }
+          }
         }
       }
     } else {
@@ -629,8 +678,6 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
       fire = keys.has('Enter') || keys.has('KeyM') || keys.has('Numpad0');
     }
 
-    const gpSlot: 0 | 1 = isPlayer2 ? 1 : 0;
-    const gp = pollGamepadCombatInput(gpSlot, useArchonStore.getState().gamepadDeadzone);
     if (gp) {
       if (Math.hypot(gp.moveX, gp.moveZ) > 0.1) {
         moveX = gp.moveX;
@@ -848,9 +895,16 @@ export const CombatArenaScene: React.FC<CombatArenaSceneProps> = ({
     if (sim.finished && sim.outcome && !resolvedRef.current) {
       if (finishTimerRef.current === null) {
         finishTimerRef.current = performance.now();
-      } else if (performance.now() - finishTimerRef.current >= 1500) {
-        resolvedRef.current = true;
-        resolveCombat(sim.outcome);
+      } else {
+        const elapsedFinish = performance.now() - finishTimerRef.current;
+        if (!returnPortalStartedRef.current && elapsedFinish >= COMBAT_RETURN_PORTAL_START_MS) {
+          returnPortalStartedRef.current = true;
+          startBoardReturnClose();
+        }
+        if (elapsedFinish >= COMBAT_FINISH_DELAY_MS) {
+          resolvedRef.current = true;
+          resolveCombat(sim.outcome);
+        }
       }
     }
   });
