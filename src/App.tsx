@@ -6,6 +6,7 @@ import { computeAiTurnDelayMs } from './game/turnTiming';
 import { CombatEvent } from './game/combatSim';
 import { soundManager } from './audio/sound';
 import { musicManager } from './audio/music';
+import { screenWakeLock, shouldKeepScreenAwake } from './game/wakeLock';
 import type { CombatHudSnapshot } from './components/three/CombatArenaScene';
 import { PerfOverlay } from './components/three/PerfMonitor';
 import { MainMenu } from './components/ui/MainMenu';
@@ -125,6 +126,19 @@ export default function App() {
   useEffect(() => {
     musicManager.syncState(unlocked, phase, gameSessionId);
   }, [unlocked, phase, gameSessionId]);
+
+  // Keep display awake automatically during active gameplay (releases on menu, gameover, or pause)
+  const keepScreenAwake = shouldKeepScreenAwake(unlocked, phase, combatPaused);
+  useEffect(() => {
+    if (!keepScreenAwake) {
+      screenWakeLock.setDesired(false);
+      return;
+    }
+    screenWakeLock.setDesired(true);
+    return () => {
+      screenWakeLock.setDesired(false);
+    };
+  }, [keepScreenAwake]);
 
   // Reset stale pause state & combat HUD snapshot whenever leaving combat (fixes Menu -> Resume bug!)
   useEffect(() => {

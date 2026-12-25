@@ -1,4 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  isActiveGameplayPhase,
+  ScreenWakeLockController,
+  shouldKeepScreenAwake,
+  WakeLockDocumentLike,
+  WakeLockLike,
+  WakeLockSentinelLike,
+  WakeLockWindowLike,
+} from '../wakeLock';
 import * as THREE from 'three';
 import { ALL_FACTION_UNIT_IDS, createInitialPieces, ELEMENTAL_IDS, getUnitDef } from '../units';
 import {
@@ -3280,5 +3289,239 @@ describe('Full Project Audit Regression Suite (Packages 1-5)', () => {
     expect(sampleBoardHoverColor('dark', 0).getHexString()).toBe('2dd4bf');
     expect(sampleBoardHoverColor('dark', 0.5).getHexString()).toBe('3b82f6');
     expect(sampleBoardHoverColor('dark', 1).getHexString()).toBe('a855f7');
+  });
+});
+
+describe('Screen Wake Lock während des Spielens', () => {
+  const flushMicrotasks = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+
+  const createMockEnv = () => {
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<() => void>>();
+    let visibilityState = 'visible';
+
+    const doc: WakeLockDocumentLike = {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type, listener) => {
+        const set = docListeners.get(type) ?? new Set();
+        set.add(listener);
+        docListeners.set(type, set);
+      },
+      removeEventListener: (type, listener) => {
+        docListeners.get(type)?.delete(listener);
+      },
+    };
+
+    const win: WakeLockWindowLike = {
+      addEventListener: (type, listener) => {
+        const set = winListeners.get(type) ?? new Set();
+        set.add(listener);
+        winListeners.set(type, set);
+      },
+      removeEventListener: (type, listener) => {
+        winListeners.get(type)?.delete(listener);
+      },
+    };
+
+    const createSentinel = () => {
+      const releaseListeners = new Set<() => void>();
+      let released = false;
+      const releaseSpy = vi.fn(async () => {
+        released = true;
+      });
+      const sentinel: WakeLockSentinelLike = {
+        get released() {
+          return released;
+        },
+        release: releaseSpy,
+        addEventListener: (_type, listener) => {
+          releaseListeners.add(listener);
+        },
+        removeEventListener: (_type, listener) => {
+          releaseListeners.delete(listener);
+        },
+      };
+      const triggerOsRelease = () => {
+        released = true;
+        releaseListeners.forEach((fn) => fn());
+      };
+      return { sentinel, releaseSpy, triggerOsRelease };
+    };
+
+    return {
+      doc,
+      win,
+      setVisibility: (next: 'visible' | 'hidden') => {
+        visibilityState = next;
+        docListeners.get('visibilitychange')?.forEach((fn) => fn());
+      },
+      dispatchWindowEvent: (type: 'pointerdown' | 'keydown' | 'focus') => {
+        winListeners.get(type)?.forEach((fn) => fn());
+      },
+      getDocListenerCount: (type: string) => docListeners.get(type)?.size ?? 0,
+      getWinListenerCount: (type: string) => winListeners.get(type)?.size ?? 0,
+      createSentinel,
+    };
+  };
+
+  it('activates only during unlocked, unpaused gameplay phases and allows sleep on menu, gameover, or pause', () => {
+    expect(isActiveGameplayPhase('menu')).toBe(false);
+    expect(isActiveGameplayPhase('gameover')).toBe(false);
+    expect(isActiveGameplayPhase('board')).toBe(true);
+    expect(isActiveGameplayPhase('spell_target')).toBe(true);
+    expect(isActiveGameplayPhase('transition')).toBe(true);
+    expect(isActiveGameplayPhase('combat')).toBe(true);
+
+    // Locked (SplashScreen) -> always false
+    expect(shouldKeepScreenAwake(false, 'board', false)).toBe(false);
+    expect(shouldKeepScreenAwake(false, 'combat', false)).toBe(false);
+
+    // Unlocked non-gameplay phases -> false
+    expect(shouldKeepScreenAwake(true, 'menu', false)).toBe(false);
+    expect(shouldKeepScreenAwake(true, 'gameover', false)).toBe(false);
+
+    // Active gameplay phases -> true
+    expect(shouldKeepScreenAwake(true, 'board', false)).toBe(true);
+    expect(shouldKeepScreenAwake(true, 'spell_target', false)).toBe(true);
+    expect(shouldKeepScreenAwake(true, 'transition', false)).toBe(true);
+    expect(shouldKeepScreenAwake(true, 'combat', false)).toBe(true);
+
+    // Paused combat -> false (display may turn off during pause)
+    expect(shouldKeepScreenAwake(true, 'combat', true)).toBe(false);
+  });
+
+  it('acquires wake lock once, deduplicates repeated calls, and releases cleanly on disable', async () => {
+    const env = createMockEnv();
+    const s1 = env.createSentinel();
+    const request = vi.fn(async () => s1.sentinel);
+    const wakeLock: WakeLockLike = { request };
+
+    const controller = new ScreenWakeLockController({ wakeLock, doc: env.doc, win: env.win });
+    expect(controller.isSupported()).toBe(true);
+    expect(controller.isActive()).toBe(false);
+
+    controller.setDesired(true);
+    controller.setDesired(true);
+    await flushMicrotasks();
+
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('screen');
+    expect(controller.isActive()).toBe(true);
+    expect(env.getDocListenerCount('visibilitychange')).toBe(1);
+
+    controller.setDesired(false);
+    await flushMicrotasks();
+
+    expect(s1.releaseSpy).toHaveBeenCalledTimes(1);
+    expect(controller.isActive()).toBe(false);
+    expect(env.getDocListenerCount('visibilitychange')).toBe(0);
+  });
+
+  it('re-acquires wake lock automatically when returning to a visible tab while playing', async () => {
+    const env = createMockEnv();
+    const s1 = env.createSentinel();
+    const s2 = env.createSentinel();
+    const request = vi
+      .fn<WakeLockLike['request']>()
+      .mockResolvedValueOnce(s1.sentinel)
+      .mockResolvedValueOnce(s2.sentinel);
+
+    const controller = new ScreenWakeLockController({
+      wakeLock: { request },
+      doc: env.doc,
+      win: env.win,
+    });
+
+    controller.setDesired(true);
+    await flushMicrotasks();
+    expect(controller.isActive()).toBe(true);
+
+    // Browser hides tab and releases sentinel automatically
+    env.setVisibility('hidden');
+    s1.triggerOsRelease();
+    expect(controller.isActive()).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // Returning to tab re-acquires wake lock
+    env.setVisibility('visible');
+    await flushMicrotasks();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(controller.isActive()).toBe(true);
+
+    controller.dispose();
+    expect(s2.releaseSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('immediately releases a late-resolving sentinel if disabled while request is still in-flight', async () => {
+    const env = createMockEnv();
+    const late = env.createSentinel();
+    let resolvePending!: (sentinel: WakeLockSentinelLike) => void;
+    const request = vi.fn(
+      () =>
+        new Promise<WakeLockSentinelLike>((resolve) => {
+          resolvePending = resolve;
+        })
+    );
+
+    const controller = new ScreenWakeLockController({
+      wakeLock: { request },
+      doc: env.doc,
+      win: env.win,
+    });
+
+    controller.setDesired(true);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    // User pauses or returns to menu before browser resolves wakeLock.request
+    controller.setDesired(false);
+    resolvePending(late.sentinel);
+    await flushMicrotasks();
+
+    expect(late.releaseSpy).toHaveBeenCalledTimes(1);
+    expect(controller.isActive()).toBe(false);
+  });
+
+  it('handles unsupported browsers safely and retries once on next user gesture after temporary rejection', async () => {
+    const env = createMockEnv();
+
+    // Unsupported environment -> silent no-op
+    const unsupported = new ScreenWakeLockController({ wakeLock: null, doc: env.doc, win: env.win });
+    expect(unsupported.isSupported()).toBe(false);
+    expect(() => unsupported.setDesired(true)).not.toThrow();
+    expect(unsupported.isActive()).toBe(false);
+    unsupported.dispose();
+
+    // Temporary rejection (e.g. NotAllowedError) -> retries on next pointerdown/keydown/focus
+    const s1 = env.createSentinel();
+    const request = vi
+      .fn<WakeLockLike['request']>()
+      .mockRejectedValueOnce(new Error('NotAllowedError'))
+      .mockResolvedValueOnce(s1.sentinel);
+
+    const controller = new ScreenWakeLockController({
+      wakeLock: { request },
+      doc: env.doc,
+      win: env.win,
+    });
+
+    controller.setDesired(true);
+    await flushMicrotasks();
+    expect(controller.isActive()).toBe(false);
+    expect(env.getWinListenerCount('pointerdown')).toBe(1);
+    expect(env.getWinListenerCount('keydown')).toBe(1);
+    expect(env.getWinListenerCount('focus')).toBe(1);
+
+    env.dispatchWindowEvent('pointerdown');
+    await flushMicrotasks();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(controller.isActive()).toBe(true);
+    expect(env.getWinListenerCount('pointerdown')).toBe(0);
+
+    controller.dispose();
   });
 });
